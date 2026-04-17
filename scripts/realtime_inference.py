@@ -35,7 +35,7 @@ class RealtimeInference:
             conf_threshold: 置信度阈值
             output_dir: 输出目录（保存视频和结果）
         """
-        print("🚀 初始化 RCRI 推断管道...")
+        print(" 初始化 RCRI 推断管道...")
         self.pipeline = RouteDifficultyPipeline(model_path, conf_threshold=conf_threshold)
         self.output_dir = Path(output_dir) if output_dir else Path("outputs")
         self.output_dir.mkdir(exist_ok=True)
@@ -168,7 +168,7 @@ class RealtimeInference:
         cap = cv2.VideoCapture(camera_id)
 
         if not cap.isOpened():
-            print(f"❌ 无法打开摄像头 {camera_id}")
+            print(f" 无法打开摄像头 {camera_id}")
             return
 
         # 获取视频参数
@@ -176,7 +176,7 @@ class RealtimeInference:
         w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
         h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
 
-        print(f"📊 分辨率: {w}x{h}, FPS: {fps}")
+        print(f" 分辨率: {w}x{h}, FPS: {fps}")
 
         # 创建视频写入器
         if output_video:
@@ -188,7 +188,7 @@ class RealtimeInference:
             out = None
 
         frame_id = 0
-        print(f"\n▶️  开始推断... (按 'q' 退出)")
+        print(f"\n▶  开始推断... (按 'q' 退出)")
 
         try:
             while True:
@@ -219,7 +219,7 @@ class RealtimeInference:
 
                 # 检查退出
                 if cv2.waitKey(1) & 0xFF == ord('q'):
-                    print("\n⏹️  停止推断")
+                    print("\n⏹  停止推断")
                     break
 
         finally:
@@ -228,7 +228,7 @@ class RealtimeInference:
                 out.release()
             cv2.destroyAllWindows()
 
-            print(f"\n✅ 推断完成")
+            print(f"\n 推断完成")
             print(f"  总帧数: {frame_id}")
             print(f"  平均 FPS: {1.0 / np.mean(self.frame_times) if self.frame_times else 0:.1f}")
 
@@ -246,14 +246,14 @@ class RealtimeInference:
         """
         video_path = Path(video_path)
         if not video_path.exists():
-            print(f"❌ 视频文件不存在: {video_path}")
+            print(f" 视频文件不存在: {video_path}")
             return
 
         print(f"\n🎬 打开视频: {video_path}")
         cap = cv2.VideoCapture(str(video_path))
 
         if not cap.isOpened():
-            print(f"❌ 无法打开视频: {video_path}")
+            print(f" 无法打开视频: {video_path}")
             return
 
         # 获取视频参数
@@ -262,7 +262,7 @@ class RealtimeInference:
         h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
         total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
 
-        print(f"📊 分辨率: {w}x{h}, FPS: {fps}, 总帧数: {total_frames}")
+        print(f" 分辨率: {w}x{h}, FPS: {fps}, 总帧数: {total_frames}")
 
         # 创建视频写入器
         if output_video:
@@ -275,7 +275,7 @@ class RealtimeInference:
 
         frame_id = 0
         processed_frames = 0
-        print(f"\n▶️  开始推断... (每 {skip_frames} 帧处理一次)")
+        print(f"\n▶  开始推断... (每 {skip_frames} 帧处理一次)")
 
         try:
             while True:
@@ -310,7 +310,7 @@ class RealtimeInference:
             if out:
                 out.release()
 
-            print(f"\n✅ 推断完成")
+            print(f"\n 推断完成")
             print(f"  总帧数: {total_frames}")
             print(f"  处理帧数: {processed_frames}")
             print(f"  平均 FPS: {1.0 / np.mean(self.frame_times) if self.frame_times else 0:.1f}")
@@ -329,17 +329,17 @@ class RealtimeInference:
         """
         image_dir = Path(image_dir)
         if not image_dir.exists():
-            print(f"❌ 目录不存在: {image_dir}")
+            print(f" 目录不存在: {image_dir}")
             return
 
         # 收集图像
         image_files = sorted(image_dir.glob("*.jpg")) + sorted(image_dir.glob("*.png"))
         if not image_files:
-            print(f"❌ 目录中没有图像: {image_dir}")
+            print(f" 目录中没有图像: {image_dir}")
             return
 
-        print(f"\n🖼️  从目录加载图像: {image_dir}")
-        print(f"📊 找到 {len(image_files)} 张图像")
+        print(f"\n🖼  从目录加载图像: {image_dir}")
+        print(f" 找到 {len(image_files)} 张图像")
 
         # 读取第一张图像获取尺寸
         first_frame = cv2.imread(str(image_files[0]))
@@ -354,7 +354,7 @@ class RealtimeInference:
         else:
             out = None
 
-        print(f"\n▶️  开始推断...")
+        print(f"\n▶  开始推断...")
 
         for frame_id, image_file in enumerate(image_files):
             frame = cv2.imread(str(image_file))
@@ -383,7 +383,7 @@ class RealtimeInference:
         if out:
             out.release()
 
-        print(f"\n✅ 推断完成")
+        print(f"\n 推断完成")
         print(f"  总图像数: {len(image_files)}")
         print(f"  平均 FPS: {1.0 / np.mean(self.frame_times) if self.frame_times else 0:.1f}")
 
@@ -408,7 +408,7 @@ class RealtimeInference:
         with open(results_file, 'w', encoding='utf-8') as f:
             json.dump(summary, f, indent=2, ensure_ascii=False)
 
-        print(f"📊 结果已保存: {results_file}")
+        print(f" 结果已保存: {results_file}")
 
 
 def main():

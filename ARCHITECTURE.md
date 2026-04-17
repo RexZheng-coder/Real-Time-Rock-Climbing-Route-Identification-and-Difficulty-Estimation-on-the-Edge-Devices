@@ -4,27 +4,27 @@
 
 ```
 图像输入
-  ↓
+
 [Step 1] 把手检测 (Hold Detection)
   └─ 输入: 图像
   └─ 输出: 把手列表 (位置 + 类型 + 置信度)
   └─ 文件: scripts/hold_detector.py
-  ↓
+
 [Step 2] 颜色识别 (Color Recognition)
   └─ 输入: 图像 + 把手列表
   └─ 输出: 把手列表 + 颜色标签
-  └─ 文件: scripts/color_recognizer.py  ← 新增！
-  ↓
+  └─ 文件: scripts/color_recognizer.py   新增！
+
 [Step 3] 路线分组 (Route Grouping)
   └─ 输入: 把手列表 + 颜色标签
   └─ 输出: 按颜色分组的路线
-  └─ 文件: scripts/route_aggregator.py  ← 新增！
-  ↓
+  └─ 文件: scripts/route_aggregator.py   新增！
+
 [Step 4] 难度估计 (Difficulty Estimation)
   └─ 输入: 单条路线的把手列表
   └─ 输出: 该路线的难度等级
   └─ 文件: scripts/difficulty_estimator.py (修改)
-  ↓
+
 输出结果
 ```
 
@@ -39,23 +39,23 @@ RCRI_PROJECT/
 │   ├── __init__.py
 │   ├── hold_detector.py             # [Step 1] 把手检测
 │   │   └── class HoldDetector
-│   │       └── detect(image_path) → List[Detection]
+│   │       └── detect(image_path)  List[Detection]
 │   │
 │   ├── color_recognizer.py          # [Step 2] 颜色识别 ⭐ NEW
 │   │   └── class ColorRecognizer
-│   │       └── recognize(image, detections) → List[Detection_with_color]
+│   │       └── recognize(image, detections)  List[Detection_with_color]
 │   │
 │   ├── route_aggregator.py          # [Step 3] 路线分组 ⭐ NEW
 │   │   └── class RouteAggregator
-│   │       └── group_by_color(detections) → Dict[color] → List[Detection]
+│   │       └── group_by_color(detections)  Dict[color]  List[Detection]
 │   │
 │   ├── difficulty_estimator.py      # [Step 4] 难度估计 (修改)
 │   │   └── class DifficultyEstimator
-│   │       └── estimate_route(route_holds) → float
+│   │       └── estimate_route(route_holds)  float
 │   │
 │   └── pipeline.py                  # 端到端管道 ⭐ NEW
 │       └── class RouteDifficultyPipeline
-│           └── run(image_path) → Dict[route_results]
+│           └── run(image_path)  Dict[route_results]
 │
 ├── notebooks/                        # Jupyter 示例
 │   ├── 01_hold_detection_demo.ipynb
@@ -153,7 +153,7 @@ AnalysisResult = {
 
 ### 5. `pipeline.py` ⭐ **NEW - 管道**
 **职责**: 组合所有步骤的端到端管道
-- 顺序调用: hold_detector → color_recognizer → route_aggregator → difficulty_estimator
+- 顺序调用: hold_detector  color_recognizer  route_aggregator  difficulty_estimator
 - 输出: 完整的分析结果
 
 ---
@@ -167,11 +167,11 @@ AnalysisResult = {
   3. 过滤背景（灰白色）
   4. 找主色调 (H channel)
   5. 映射到标准颜色:
-     - H 0-15°    → Red
-     - H 30-60°   → Yellow/Orange
-     - H 90-120°  → Green
-     - H 180-210° → Cyan/Blue
-     - H 240-270° → Blue/Purple
+     - H 0-15°     Red
+     - H 30-60°    Yellow/Orange
+     - H 90-120°   Green
+     - H 180-210°  Cyan/Blue
+     - H 240-270°  Blue/Purple
      - etc.
   6. 返回: (颜色名, 置信度)
 ```
@@ -183,22 +183,22 @@ color_ranges:
     h_range: [[0, 15], [345, 360]]
     s_min: 100
     v_min: 100
-  
+
   blue:
     h_range: [[100, 130]]
     s_min: 100
     v_min: 100
-  
+
   green:
     h_range: [[40, 80]]
     s_min: 100
     v_min: 100
-  
+
   yellow:
     h_range: [[20, 40]]
     s_min: 100
     v_min: 100
-  
+
   # ... 更多颜色
 ```
 
@@ -272,11 +272,11 @@ print(result)
 
 ## 实现顺序
 
-1. **✅ 第1步**: 把手检测 (hold_detector.py) - 已完成
-2. **🔴 第2步**: 颜色识别 (color_recognizer.py) - 下一步
-3. **🔴 第3步**: 路线分组 (route_aggregator.py) - 依赖第2步
-4. **🟡 第4步**: 难度估计修改 (difficulty_estimator.py) - 改输入格式
-5. **🟡 第5步**: 端到端管道 (pipeline.py) - 整合所有步骤
+1. ** 第1步**: 把手检测 (hold_detector.py) - 已完成
+2. ** 第2步**: 颜色识别 (color_recognizer.py) - 下一步
+3. ** 第3步**: 路线分组 (route_aggregator.py) - 依赖第2步
+4. ** 第4步**: 难度估计修改 (difficulty_estimator.py) - 改输入格式
+5. ** 第5步**: 端到端管道 (pipeline.py) - 整合所有步骤
 
 ---
 
@@ -289,19 +289,19 @@ print(result)
 
 ---
 
-**这个架构看起来合理吗？有需要修改的地方吗？** 
+**这个架构看起来合理吗？有需要修改的地方吗？**
 
 确认后我再按顺序实现每个模块。
 
 
-很有价值！🎯 这个项目比ClimbNet更实用，有几个值得直接借鉴的地方。
+很有价值！ 这个项目比ClimbNet更实用，有几个值得直接借鉴的地方。
 
-📊 climbingcrux_model vs 你的系统
+ climbingcrux_model vs 你的系统
 方面	ClimbingCrux	你的系统	评价
 模型	YOLOv9	YOLOv8	v9 略好，但差异小
-mAP50	0.93 ✓✓	~0.55	他们数据更好！
+mAP50	0.93 	~0.55	他们数据更好！
 mAP50-95	0.82	~0.35	精度差距明显
-距离测量	✓ ArUco标定	✗ 没有	⭐ 要借鉴
+距离测量	 ArUco标定	✗ 没有	⭐ 要借鉴
 把手分类	不详	5类详细	你的更细
 实时性	不知道	Jetson友好	你更实用
 后端	FastAPI	Streamlit	各有优势
@@ -332,140 +332,140 @@ from cv2 import aruco
 
 def calibrate_scale(image_path):
     """使用 ArUco marker 校准尺度"""
-    
+
     image = cv2.imread(image_path)
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
-    
+
     # 检测 ArUco marker
     aruco_dict = aruco.getPredefinedDictionary(aruco.DICT_6X6_250)
     detector = aruco.ArucoDetector(aruco_dict)
     corners, ids, rejected = detector.detectMarkers(gray)
-    
+
     if len(corners) > 0:
         # 获取 marker 的像素宽度
         marker_corners = corners[0]
         marker_pixel_width = np.linalg.norm(
             marker_corners[0][0] - marker_corners[0][1]
         )
-        
+
         # 标记实际宽度：10cm
         marker_real_width_cm = 10.0
-        
+
         # 计算缩放因子
         scale_cm_per_pixel = marker_real_width_cm / marker_pixel_width
-        
+
         return scale_cm_per_pixel, marker_corners
-    
+
     return None, None
 
 def measure_hold_distance(image_path, detection1, detection2):
     """测量两个把手之间的距离"""
-    
+
     scale, marker_pos = calibrate_scale(image_path)
-    
+
     if scale is None:
         return None  # 没有检测到标记
-    
+
     # 获取把手中心点
     center1 = get_bbox_center(detection1.bbox)
     center2 = get_bbox_center(detection2.bbox)
-    
+
     # 计算像素距离
     pixel_distance = np.linalg.norm(
         np.array(center1) - np.array(center2)
     )
-    
+
     # 转换为真实距离
     real_distance_cm = pixel_distance * scale
-    
+
     return real_distance_cm
 优势
 
-✅ 自适应校准 - 每张图自动校准
-✅ 抗透视畸变 - 利用marker位置矫正
-✅ 高精度 - ±1cm 级别精度
-✅ 不需要预先标定 - 只要有marker就行
+ 自适应校准 - 每张图自动校准
+ 抗透视畸变 - 利用marker位置矫正
+ 高精度 - ±1cm 级别精度
+ 不需要预先标定 - 只要有marker就行
 
-❌ 需要在墙上贴marker - 不是所有场景都行
-🎯 可以直接做的改进
-1️⃣ 集成 ArUco 校准
+ 需要在墙上贴marker - 不是所有场景都行
+ 可以直接做的改进
+1⃣ 集成 ArUco 校准
 修改你的 hold_detector.py：
 
 
 class HoldDetectorWithCalibration:
     """支持 ArUco 标定的把手检测器"""
-    
+
     def __init__(self, model_path, marker_size_cm=10.0):
         self.model_path = model_path
         self.marker_size_cm = marker_size_cm
         self.scale_factor = None
-    
+
     def calibrate_from_image(self, image):
         """从图像中检测 ArUco marker 并标定尺度"""
-        
+
         import cv2
         from cv2 import aruco
-        
+
         gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
-        
+
         aruco_dict = aruco.getPredefinedDictionary(aruco.DICT_6X6_250)
         detector = aruco.ArucoDetector(aruco_dict)
         corners, ids, _ = detector.detectMarkers(gray)
-        
+
         if ids is not None and len(corners) > 0:
             # 计算marker宽度（像素）
             marker = corners[0][0]
             pixel_width = cv2.norm(marker[0] - marker[1])
-            
+
             # 计算缩放因子
             self.scale_factor = self.marker_size_cm / pixel_width
-            
+
             return True, self.scale_factor
-        
+
         return False, None
-    
+
     def measure_distance(self, bbox1, bbox2):
         """测量两个把手的距离（cm）"""
-        
+
         if self.scale_factor is None:
             return None
-        
+
         center1 = self._get_bbox_center(bbox1)
         center2 = self._get_bbox_center(bbox2)
-        
+
         pixel_dist = np.linalg.norm(center1 - center2)
         real_dist_cm = pixel_dist * self.scale_factor
-        
+
         return real_dist_cm
-    
+
     def _get_bbox_center(self, bbox):
         x1, y1, x2, y2 = bbox
         return np.array([(x1+x2)/2, (y1+y2)/2])
-2️⃣ 改进难度估算
+2⃣ 改进难度估算
 你现在的难度评估可以加入把手距离信息：
 
 
 # 当前的 difficulty_estimator.py
 def estimate_difficulty(detections, route_groups):
     """评估攀岩难度"""
-    
+
     difficulty_score = 0
-    
+
     # 现有因素
     for group in route_groups:
         difficulty_score += len(group) * 0.5  # 把手数量
-    
+
     # 新增因素：把手间距
     for i, group in enumerate(route_groups):
         detections_in_group = [d for d in detections if d in group]
-        
+
         # 计算相邻把手间距
         for j in range(len(detections_in_group)-1):
             d1 = detections_in_group[j]
             d2 = detections_in_group[j+1]
-            
+
             distance_cm = detector.measure_distance(d1.bbox, d2.bbox)
-            
+
             if distance_cm is not None:
                 # 距离越近 = 难度越高
                 # 正常距离：20-40cm
@@ -475,9 +475,9 @@ def estimate_difficulty(detections, route_groups):
                     difficulty_score += 1.0  # 中等难
                 else:
                     difficulty_score += 0.5  # 容易
-    
+
     return difficulty_score
-🔍 他们的性能为什么这么好？
+ 他们的性能为什么这么好？
 mAP50: 0.93 vs 你的 ~0.55
 
 可能的原因：
@@ -485,40 +485,40 @@ mAP50: 0.93 vs 你的 ~0.55
 
 1. 数据集质量
    - 他们可能有更多、更标准的训练数据
-   
+
 2. 训练策略
    - 可能用了更多的数据增强
    - 更长的训练周期
    - 更好的超参数调优
-   
+
 3. YOLOv9 vs YOLOv8
    - 性能提升 ~5-10%（但不足以解释这么大的差距）
-   
+
 4. 把手分类
    - 他们可能分类更少（更容易）
    - 你分5类，他们可能只分1-2类
 改进建议：
 
-✅ 按 OPTIMIZATION_GUIDE.md 优化
-✅ 学习他们的数据标注标准
-⚠️ 暂时不需要升级到YOLOv9
-❌ 不需要改的
+ 按 OPTIMIZATION_GUIDE.md 优化
+ 学习他们的数据标注标准
+ 暂时不需要升级到YOLOv9
+ 不需要改的
 
 1. YOLOv9
    - YOLOv8 vs YOLOv9 性能差异只有 5-10%
    - Jetson Nano 对 YOLOv9 支持可能有限
-   
+
 2. 他们的模型权重
    - 他们的数据集和你的不一样
    - 他们可能没有你的 5 个把手类型细分
-   
+
 3. FastAPI 后端
    - Streamlit 对你的场景足够
    - FastAPI 的优势对实时推断帮助不大
 🎬 实际行动计划
 短期（当前）
 
-1. 完成 YOLOv8 三模型训练 ✓ 进行中
+1. 完成 YOLOv8 三模型训练  进行中
 2. 创建 ArUco 校准模块
 3. 测试距离测量精度
 中期（训练完成后）
@@ -536,17 +536,17 @@ mAP50: 0.93 vs 你的 ~0.55
 
 
 ArUco Marker 纸张打印
-  → 打印 DICT_6X6_250 字典的 marker
-  → 贴在攀岩墙上
-  → 成本：几块钱
-  
+   打印 DICT_6X6_250 字典的 marker
+   贴在攀岩墙上
+   成本：几块钱
+
 或者
-  → 打印标准的 10cm × 10cm 纸质 marker
-  → 用户上传图片时确保 marker 可见
-🎯 最终建议
+   打印标准的 10cm × 10cm 纸质 marker
+   用户上传图片时确保 marker 可见
+ 最终建议
 优先级	行动	来源	预期收益
 ⭐⭐⭐	完成YOLOv8训练	当前	基础完成
-⭐⭐⭐	按OPTIMIZATION_GUIDE优化	OPTIMIZATION_GUIDE	mAP50: 0.55→0.65-70
+⭐⭐⭐	按OPTIMIZATION_GUIDE优化	OPTIMIZATION_GUIDE	mAP50: 0.550.65-70
 ⭐⭐	集成ArUco校准	ClimbingCrux	距离精度±1cm
 ⭐⭐	改进难度估算	ClimbingCrux	难度评分更准
 ⭐	考虑YOLOv9	ClimbingCrux	+5-10%性能（但可选）
@@ -578,11 +578,11 @@ Preview (first 2KB):
    verbose: True
    augment: True
    mosaic: 1.0
-   💻 使用设备: CPU
+    使用设备: CPU
 
-⏳ 训练进行中（可能需要数小时）...
+ 训练进行中（可能需要数小时）...
 ----------------------------------------------------------------------
-Ultralytics 8.4.38 🚀 Python-3.14.0 torch-2.11.0 CPU (Apple M4 Max)
+Ultralytics 8.4.38  Python-3.14.0 torch-2.11.0 CPU (Apple M4 Max)
 [34m[1mengine/trainer: [0magnostic_nms=False, amp=True, angle=1.0, augment=True, auto_augment=randaugment, batch=32, bgr=0.0, box=7.5, cache=False, cfg=None, classes=None, close_mosaic=10, cls=0.5, cls_pw=0.0, compile=False, conf=None, copy_paste=0.0, copy_paste_mode=flip, cos_lr=False, cutmix=0.0, data=config/data.yaml, degrees=0.0, deterministic=True, device=cpu, dfl=1.5, dnn=False, dropout=0.0, dynamic=False, embed=None, end2end=None, epochs=50, erasing=0.4, exist_ok=False, fliplr=0.5, flipud=0.0, format=torchscript, fraction=1.0, freeze=None, half=False, hsv_h=0.015, hsv_s=0.7, hsv_v=0.4, imgsz=416, int8=False, iou=0.7, keras=False, kobj=1.0, line_width=None, lr0=0.01, lrf=0.01, mask_ratio=4, max_det=300, mixup=0.0, mode=train, model=yolov8n.pt, momentum=0.937, mosaic=1.0, multi_scale=0.0, name=train_yolov8n3, nbs=64, nms=False, opset=None, optimize=False, optimizer=auto, overlap_mask=True, patience=10, perspective=0.0, plots=True, pose=12.0, pretrained=True, profile=False, project=runs/detect, rect=False, resume=False, retina_masks=False, rle=1.0, save=True, save_conf=False, save_crop=False, save_dir=/Users/jyj/Desktop/RCRI_PROJECT/runs/detect/runs/detect/train_yolov8n3, save_frames=False, save_json=False, save_period=-1, save_txt=False, scale=0.5, seed=0, shear=0.0, show=False, show_boxes=True, show_conf=True, show_labels=True, simplify=True, single_cls=False, source=None, split=val, stream_buffer=False, task=detect, time=None, tracker=botsort.yaml, translate=0.1, val=True, verbose=True, vid_stride=1, visualize=False, warmup_bias_lr=0.1, warmup_epochs=3.0, warmup_momentum=0.8, weight_decay=0.0005, workers=8, workspace=N
 ...
 </persisted-output>
@@ -636,18 +636,18 @@ OUT
 Output too large (35.1KB). Full output saved to: /Users/jyj/.claude/projects/-Users-jyj-Desktop-RCRI-PROJECT/bcef69cc-53cc-4f57-b812-c7f5e9b3e969/tool-results/bzgnh7fet.txt
 
 Preview (first 2KB):
-╔════════════════════════════════════════════════════════════════════════╗
-║               RCRI 多模型自动训练脚本                                   ║
-╚════════════════════════════════════════════════════════════════════════╝
-    
+
+               RCRI 多模型自动训练脚本
+
+
 
 ======================================================================
-🚀 开始训练 YOLOV8N
+ 开始训练 YOLOV8N
 ======================================================================
 
-📦 加载 yolov8n 预训练模型...
+ 加载 yolov8n 预训练模型...
 
-⚙️  训练参数:
+  训练参数:
    data: config/data.yaml
    epochs: 50
    imgsz: 416
@@ -660,11 +660,11 @@ Preview (first 2KB):
    verbose: True
    augment: True
    mosaic: 1.0
-   💻 使用设备: CPU
+    使用设备: CPU
 
-⏳ 训练进行中（可能需要数小时）...
+ 训练进行中（可能需要数小时）...
 ----------------------------------------------------------------------
-Ultralytics 8.4.38 🚀 Python-3.14.0 torch-2.11.0 CPU (Apple M4 Max)
+Ultralytics 8.4.38  Python-3.14.0 torch-2.11.0 CPU (Apple M4 Max)
 [34m[1mengine/trainer: [0magnostic_nms=False, amp=True, angle=1.0, augment=True, auto_augment=randaugment, batch=32, bgr=0.0, box=7.5, cache=False, cfg=None, classes=None, close_mosaic=10, cls=0.5, cls_pw=0.0, compile=False, conf=None, copy_paste=0.0, copy_paste_mode=flip, cos_lr=False, cutmix=0.0, data=config/data.yaml, degrees=0.0, deterministic=True, device=cpu, dfl=1.5, dnn=False, dropout=0.0, dynamic=False, embed=None, end2end=None, epochs=50, erasing=0.4, exist_ok=False, fliplr=0.5, flipud=0.0, format=torchscript, fraction=1.0, freeze=None, half=False, hsv_h=0.015, hsv_s=0.7, hsv_v=0.4, imgsz=416, int8=False, iou=0.7, keras=False, kobj=1.0, line_width=None, lr0=0.01, lrf=0.01, mask_ratio=4, max_det=300, mixup=0.0, mode=train, model=yolov8n.pt, momentum=0.937, mosaic=1.0, multi_scale=0.0, name=train_yolov8n3, nbs=64, nms=False, opset=None, optimize=False, optimizer=auto, overlap_mask=True, patience=10, perspective=0.0, plots=True, pose=12.0, pretrained=True, profile=False, project=runs/detect, rect=False, resume=False, retina_masks=False, rle=1.0, save=True, save_conf=False, save_crop=False, save_dir=/Users/jyj/Desktop/RCRI_PROJECT/runs/detect/runs/detect/train_yolov8n3, sa
 ...
 </persisted-output>

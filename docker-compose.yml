@@ -1,0 +1,42 @@
+version: '3.8'
+
+services:
+  rcri:
+    build: .
+    image: rcri:jetson
+    container_name: rcri-jetson
+
+    # GPU support for Jetson
+    runtime: nvidia
+
+    # Network
+    ports:
+      - "8888:8888"  # Jupyter Lab
+      - "5000:5000"  # API (if needed)
+
+    # Volumes - mount local directory for outputs and configs
+    volumes:
+      - ./outputs:/workspace/outputs
+      - ./data:/workspace/data:ro
+
+    # Environment variables
+    environment:
+      - NVIDIA_VISIBLE_DEVICES=all
+      - CUDA_VISIBLE_DEVICES=0
+
+    # Keep container running
+    stdin_open: true
+    tty: true
+
+    # Device access for camera
+    devices:
+      - /dev/video0:/dev/video0
+      - /dev/video1:/dev/video1
+
+    # Resource limits
+    deploy:
+      resources:
+        limits:
+          memory: 1.5G
+        reservations:
+          memory: 1G

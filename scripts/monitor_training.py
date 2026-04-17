@@ -22,20 +22,20 @@ def monitor_training(runs_dir="~/runs/detect", check_interval=300):
 
     runs_path = Path(runs_dir).expanduser()
     if not runs_path.exists():
-        print(f"⏳ Waiting for training directory: {runs_path}")
+        print(f" Waiting for training directory: {runs_path}")
         return
 
     # Find the latest training directory (usually 'train' or 'train1', 'train2', etc.)
     train_dirs = sorted([d for d in runs_path.iterdir() if d.is_dir() and d.name.startswith('train')])
     if not train_dirs:
-        print(f"⏳ Waiting for training to start in: {runs_path}")
+        print(f" Waiting for training to start in: {runs_path}")
         return
 
     latest_train = train_dirs[-1]
     results_csv = latest_train / 'results.csv'
 
     if not results_csv.exists():
-        print(f"⏳ Waiting for results.csv in: {latest_train}")
+        print(f" Waiting for results.csv in: {latest_train}")
         return
 
     # Read and display results
@@ -43,7 +43,7 @@ def monitor_training(runs_dir="~/runs/detect", check_interval=300):
         lines = f.readlines()
 
     if len(lines) <= 1:
-        print(f"⏳ Training in progress, {len(lines)-1} epochs completed")
+        print(f" Training in progress, {len(lines)-1} epochs completed")
         return
 
     # Parse header
@@ -54,7 +54,7 @@ def monitor_training(runs_dir="~/runs/detect", check_interval=300):
 
     # Print progress
     print("=" * 60)
-    print("📊 Training Progress")
+    print(" Training Progress")
     print("=" * 60)
     print(f"Epochs completed: {len(lines) - 1}")
 
@@ -70,10 +70,10 @@ def monitor_training(runs_dir="~/runs/detect", check_interval=300):
     # Check if training has finished
     weights_dir = latest_train / 'weights'
     if (weights_dir / 'best.pt').exists():
-        print("\n✅ Training COMPLETED!")
+        print("\n Training COMPLETED!")
         print(f"Best weights: {weights_dir / 'best.pt'}")
     else:
-        print(f"\n⏳ Training still in progress...")
+        print(f"\n Training still in progress...")
 
     print("=" * 60)
 
@@ -98,7 +98,7 @@ def main():
     try:
         while True:
             monitor_training(args.runs_dir, args.interval)
-            print(f"\n⏳ Next check in {args.interval}s... (Ctrl+C to exit)")
+            print(f"\n Next check in {args.interval}s... (Ctrl+C to exit)")
             time.sleep(args.interval)
     except KeyboardInterrupt:
         print("\n\n🛑 Monitoring stopped")

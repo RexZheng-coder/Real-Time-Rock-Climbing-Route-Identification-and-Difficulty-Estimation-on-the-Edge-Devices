@@ -2,7 +2,7 @@
 端到端管道 - 完整的路线分析流程
 
 流程:
-  图像 → 把手检测 → 颜色识别 → 路线分组 → 难度估计 → 结果
+  图像  把手检测  颜色识别  路线分组  难度估计  结果
 """
 
 from typing import Dict, List, Optional
@@ -56,9 +56,9 @@ class RouteDifficultyPipeline:
         """
         if verbose:
             print(f"\n{'='*60}")
-            print(f"🧗 RCRI 路线难度分析")
+            print(f" RCRI 路线难度分析")
             print(f"{'='*60}")
-            print(f"📸 图像: {image_path}")
+            print(f" 图像: {image_path}")
 
         result = {
             'image_path': image_path,
@@ -76,11 +76,11 @@ class RouteDifficultyPipeline:
             if not detections:
                 result['status'] = 'no_detections'
                 if verbose:
-                    print(f"  ⚠️  未检测到把手")
+                    print(f"    未检测到把手")
                 return result
 
             if verbose:
-                print(f"  ✅ 检测到 {len(detections)} 个把手")
+                print(f"   检测到 {len(detections)} 个把手")
 
             # 获取图像尺寸
             import cv2
@@ -113,7 +113,7 @@ class RouteDifficultyPipeline:
                 color_distribution[color] = color_distribution.get(color, 0) + 1
 
             if verbose:
-                print(f"  ✅ 颜色分布: {color_distribution}")
+                print(f"   颜色分布: {color_distribution}")
 
             # Step 3: 路线分组
             if verbose:
@@ -123,11 +123,11 @@ class RouteDifficultyPipeline:
             if not routes:
                 result['status'] = 'no_routes'
                 if verbose:
-                    print(f"  ⚠️  无法形成路线 (需要至少 2 个把手)")
+                    print(f"    无法形成路线 (需要至少 2 个把手)")
                 return result
 
             if verbose:
-                print(f"  ✅ 形成 {len(routes)} 条路线")
+                print(f"   形成 {len(routes)} 条路线")
 
             # Step 4: 难度估计
             if verbose:
@@ -135,7 +135,7 @@ class RouteDifficultyPipeline:
 
             for color, route in routes.items():
                 if verbose:
-                    print(f"  🎯 {color.upper()} 线路...")
+                    print(f"   {color.upper()} 线路...")
 
                 # 转换为字典格式
                 route_dicts = [h.to_dict() for h in route.holds]
@@ -160,19 +160,19 @@ class RouteDifficultyPipeline:
                 }
 
                 if verbose:
-                    print(f"    📊 难度: {difficulty:.2f}/10.0 ({v_grade} - {grade_description})")
+                    print(f"     难度: {difficulty:.2f}/10.0 ({v_grade} - {grade_description})")
                     explanations = self.difficulty_estimator.get_feature_explanation(features)
                     for exp in explanations:
-                        print(f"    💡 {exp}")
+                        print(f"     {exp}")
 
             # 计算汇总
             result['summary'] = self._compute_summary(result['routes'])
 
             if verbose:
                 print(f"\n{'='*60}")
-                print(f"✅ 分析完成")
+                print(f" 分析完成")
                 print(f"{'='*60}")
-                print(f"\n📋 汇总:")
+                print(f"\n 汇总:")
                 print(f"  总路线数: {result['summary']['num_routes']}")
                 print(f"  总把手数: {result['summary']['total_holds']}")
                 print(f"  难度范围: {result['summary']['difficulty_range']}")
@@ -181,7 +181,7 @@ class RouteDifficultyPipeline:
             result['status'] = 'error'
             result['error'] = str(e)
             if verbose:
-                print(f"❌ 错误: {e}")
+                print(f" 错误: {e}")
 
         return result
 
@@ -242,13 +242,13 @@ def test_pipeline():
 
         # 打印结果
         print("\n" + "="*60)
-        print("📊 最终结果 (JSON):")
+        print(" 最终结果 (JSON):")
         print("="*60)
         print(json.dumps(result, indent=2, ensure_ascii=False))
 
         return result
     else:
-        print(f"⚠️  测试图像不存在: {test_image}")
+        print(f"  测试图像不存在: {test_image}")
         return None
 
 

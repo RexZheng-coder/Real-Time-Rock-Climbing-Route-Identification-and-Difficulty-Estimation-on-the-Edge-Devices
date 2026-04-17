@@ -66,9 +66,9 @@ class RouteAggregator:
         按颜色 + 空间距离分组把手成路线
 
         分组策略:
-        1. ✅ 颜色相同 (必要条件)
-        2. ✅ 水平跨度在阈值内 (重要)
-        3. ❌ 握点类型一致性 (忽略，权重~1%)
+        1.  颜色相同 (必要条件)
+        2.  水平跨度在阈值内 (重要)
+        3.  握点类型一致性 (忽略，权重~1%)
 
         Args:
             detections: 带颜色标签的检测结果列表
@@ -140,8 +140,8 @@ class RouteAggregator:
         算法:
         - 从上到下扫描把手 (已按y排序)
         - 贪心聚类: 新把手加入现有簇如果：
-          ✓ 水平跨度不超过 max_horizontal_gap
-          ✓ (可选) 竖直距离不超过 max_vertical_gap (如果设置)
+           水平跨度不超过 max_horizontal_gap
+           (可选) 竖直距离不超过 max_vertical_gap (如果设置)
         - 否则启动新簇
 
         Args:
@@ -223,7 +223,7 @@ class RouteAggregator:
 
     def print_routes(self, routes: Dict[str, 'Route']):
         """打印路线信息（调试用）"""
-        print("\n📊 路线分组结果:")
+        print("\n 路线分组结果:")
         print(f"{'颜色':<10} {'把手数':<8} {'把手类型分布'}")
         print("-" * 50)
 
@@ -247,7 +247,7 @@ def test_route_aggregator():
     print("=" * 60)
 
     # 测试用例1: 基础分组 (不同颜色 + 混合握点类型)
-    print("\n📋 测试用例1: 基础分组")
+    print("\n 测试用例1: 基础分组")
     print("-" * 60)
     detections_1 = [
         # 红线路线 (上下对齐，握点类型多样)
@@ -269,17 +269,17 @@ def test_route_aggregator():
     aggregator = RouteAggregator(min_holds_per_route=2, max_horizontal_gap=0.4)
     routes = aggregator.group_by_color(detections_1)
 
-    print(f"✅ 分组结果: {len(routes)} 条路线")
+    print(f" 分组结果: {len(routes)} 条路线")
     aggregator.print_routes(routes)
 
     summary = aggregator.get_route_summary(routes)
-    print(f"\n📊 统计:")
+    print(f"\n 统计:")
     print(f"   总路线数: {summary['num_routes']}")
     print(f"   总把手数: {summary['total_holds']}")
     print(f"   按颜色: {summary['routes_by_color']}")
 
     # 测试用例2: 同颜色多条路线 (水平距离分离)
-    print("\n\n📋 测试用例2: 同颜色多条路线 (水平距离分离)")
+    print("\n\n 测试用例2: 同颜色多条路线 (水平距离分离)")
     print("-" * 60)
     print("说明: 红线路线1在左侧从y=50到y=300")
     print("      红线路线2在右侧从y=200到y=450")
@@ -298,11 +298,11 @@ def test_route_aggregator():
 
     aggregator_2 = RouteAggregator(min_holds_per_route=2, max_horizontal_gap=0.35)
     routes = aggregator_2.group_by_color(detections_2)
-    print(f"✅ 分组结果: {len(routes)} 条路线")
+    print(f" 分组结果: {len(routes)} 条路线")
     aggregator_2.print_routes(routes)
 
     summary = aggregator_2.get_route_summary(routes)
-    print(f"\n📊 统计:")
+    print(f"\n 统计:")
     print(f"   总路线数: {summary['num_routes']}")
     print(f"   总把手数: {summary['total_holds']}")
 

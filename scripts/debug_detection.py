@@ -24,7 +24,7 @@ def debug_detection(image_path):
     print(f"\n1. 读取图像: {image_path}")
     image = cv2.imread(image_path)
     if image is None:
-        print("❌ 无法读取图像")
+        print(" 无法读取图像")
         return
 
     h, w = image.shape[:2]
@@ -50,10 +50,10 @@ def debug_detection(image_path):
             detector.output_names,
             {detector.input_name: image_batch}
         )
-        print(f"   ✓ 推理成功")
+        print(f"    推理成功")
         print(f"   输出个数: {len(outputs)}")
     except Exception as e:
-        print(f"   ❌ 推理失败: {e}")
+        print(f"    推理失败: {e}")
         return
 
     # 分析输出
@@ -85,17 +85,17 @@ def debug_detection(image_path):
 
             # 尝试各种可能的解析
             if cols % 85 == 0:
-                print(f"   ✓ cols % 85 == 0，可能是标准 YOLO 格式")
+                print(f"    cols % 85 == 0，可能是标准 YOLO 格式")
                 num_preds = cols // 85
                 print(f"     每行有 {num_preds} 个预测（85 值/预测）")
 
             if cols % 9 == 0:
-                print(f"   ✓ cols % 9 == 0，可能是 9-value 格式")
+                print(f"    cols % 9 == 0，可能是 9-value 格式")
                 num_cells = cols // 9
                 print(f"     每行有 {num_cells} 个格子（9 值/格子）")
 
             if rows % 9 == 0 and cols % 100 == 0:
-                print(f"   ✓ rows % 9 == 0，cols % 100 ≈ 0")
+                print(f"    rows % 9 == 0，cols % 100 ≈ 0")
                 print(f"     可能需要重组...")
 
         # 实际调用后处理看看
@@ -110,7 +110,7 @@ def debug_detection(image_path):
                 nms_threshold=0.45
             )
 
-            print(f"   ✓ 后处理成功")
+            print(f"    后处理成功")
             print(f"   - 检测到 {len(boxes)} 个框")
 
             if len(boxes) > 0:
@@ -119,7 +119,7 @@ def debug_detection(image_path):
                 print(f"   - 第一个类别: {class_ids[0]}")
 
         except Exception as e:
-            print(f"   ❌ 后处理失败: {e}")
+            print(f"    后处理失败: {e}")
             import traceback
             traceback.print_exc()
 
@@ -132,13 +132,13 @@ def debug_detection(image_path):
 
     try:
         detections = detector.detect(temp_path, conf=0.3)
-        print(f"   ✓ 检测完成: {len(detections)} 个把手")
+        print(f"    检测完成: {len(detections)} 个把手")
 
         for i, det in enumerate(detections[:5]):  # 只显示前 5 个
             print(f"     [{i+1}] {det.class_name} @ {det.bbox}, conf={det.confidence:.2f}")
 
     except Exception as e:
-        print(f"   ❌ 检测失败: {e}")
+        print(f"    检测失败: {e}")
         import traceback
         traceback.print_exc()
 

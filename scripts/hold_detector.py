@@ -39,7 +39,7 @@ class HoldDetector:
             self.session = ort.InferenceSession(self.model_path)
             self.input_name = self.session.get_inputs()[0].name
             self.output_names = [o.name for o in self.session.get_outputs()]
-            print(f"✓ ONNX 模型加载成功: {self.model_path}")
+            print(f" ONNX 模型加载成功: {self.model_path}")
         except ImportError:
             raise ImportError(
                 "onnxruntime 未安装\n"
@@ -105,16 +105,16 @@ def test_hold_detector():
 
     if Path(test_image).exists():
         print(f"🧪 测试把手检测")
-        print(f"📸 图像: {test_image}")
+        print(f" 图像: {test_image}")
 
         detections = detector.detect(test_image)
-        print(f"\n✅ 检测到 {len(detections)} 个把手:")
+        print(f"\n 检测到 {len(detections)} 个把手:")
         for d in detections:
             print(f"  - {d.class_name} (confidence: {d.confidence:.2f}) @ {d.bbox}")
 
         return detections
     else:
-        print(f"⚠️  测试图像不存在: {test_image}")
+        print(f"  测试图像不存在: {test_image}")
         return []
 
 

@@ -41,19 +41,19 @@ def export_to_onnx(weights_path, output_dir='weights', imgsz=416, opset=12):
     """
 
     print("\n" + "="*60)
-    print("🔄 开始导出 ONNX 模型")
+    print(" 开始导出 ONNX 模型")
     print("="*60)
 
     # 验证权重文件存在
     weights_path = Path(weights_path)
     if not weights_path.exists():
-        raise FileNotFoundError(f"❌ 权重文件不存在: {weights_path}")
+        raise FileNotFoundError(f" 权重文件不存在: {weights_path}")
 
     # 创建输出目录
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    print(f"\n📦 加载模型: {weights_path}")
+    print(f"\n 加载模型: {weights_path}")
     model = YOLO(str(weights_path))
 
     # 导出参数
@@ -65,12 +65,12 @@ def export_to_onnx(weights_path, output_dir='weights', imgsz=416, opset=12):
         'half': False,         # 不转为 float16（保持精度）
     }
 
-    print("\n⚙️  导出参数:")
+    print("\n  导出参数:")
     for key, value in export_params.items():
         print(f"   - {key}: {value}")
 
     # 执行导出
-    print("\n⏳ 导出中（通常需要 1-2 分钟）...")
+    print("\n 导出中（通常需要 1-2 分钟）...")
     exported_model = model.export(**export_params)
 
     # 导出完成
@@ -78,9 +78,9 @@ def export_to_onnx(weights_path, output_dir='weights', imgsz=416, opset=12):
     output_onnx = output_dir / onnx_path.name
     onnx_path.rename(output_onnx)
 
-    print("\n✅ ONNX 导出完成！")
-    print(f"📁 模型路径: {output_onnx}")
-    print(f"📊 模型大小: {output_onnx.stat().st_size / 1e6:.1f} MB")
+    print("\n ONNX 导出完成！")
+    print(f" 模型路径: {output_onnx}")
+    print(f" 模型大小: {output_onnx.stat().st_size / 1e6:.1f} MB")
 
     return str(output_onnx)
 
@@ -116,7 +116,7 @@ def main():
 
     # 验证 imgsz
     if args.imgsz != 416:
-        print("⚠️  警告: imgsz 不是 416，可能导致推理出错！")
+        print("  警告: imgsz 不是 416，可能导致推理出错！")
         print("   建议改为: --imgsz 416")
 
     # 执行导出
