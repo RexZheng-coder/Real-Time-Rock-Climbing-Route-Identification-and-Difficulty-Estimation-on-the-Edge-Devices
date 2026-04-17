@@ -45,6 +45,10 @@ Gap Analysis:
 
 ## Borrowable Innovation: ArUco Marker Calibration
 
+**Source**: ClimbingCrux implementation  
+**GitHub**: https://github.com/mkurc1/climbingcrux_model  
+**Key File**: `src/detect.py` (distance calculation logic)
+
 ### Problem Solved
 Traditional scaling factor is static and assumes:
 - Fixed camera distance
@@ -95,6 +99,12 @@ class ArUcoCalibrator:
 - Accurate to ±1cm level
 - Works with varied camera angles and distances
 
+**OpenCV ArUco Documentation**:  
+https://docs.opencv.org/4.8.0/d5/dae/tutorial_aruco_detection.html
+
+**Example Usage Reference**:  
+https://github.com/opencv/opencv_contrib/blob/4.x/modules/aruco/samples/detect_markers.cpp
+
 ### Integration Strategy for RCRI
 
 ```python
@@ -135,6 +145,11 @@ class HoldDetectorWithCalibration(HoldDetector):
 ---
 
 ## Borrowable Feature: Hold-to-Hold Distance Analysis
+
+**Source**: ClimbingCrux route generation  
+**GitHub Files**:
+- Distance calculation: https://github.com/mkurc1/climbingcrux_model/blob/main/src/detect.py
+- Route synthesis: https://github.com/mkurc1/climbingcrux_model/blob/main/src/routes.py
 
 ### What ClimbingCrux Does
 
@@ -217,6 +232,15 @@ def estimate_difficulty_v2(detections, route_groups, scale_factor):
 
 ### ClimbingCrux Uses YOLOv9
 
+**Official YOLOv9 Repository**:  
+https://github.com/WongKinYiu/yolov9
+
+**YOLOv9 vs YOLOv8 Comparison**:  
+https://github.com/WongKinYiu/yolov9/blob/main/README.md#comparison
+
+**ClimbingCrux Model Configuration**:  
+https://github.com/mkurc1/climbingcrux_model/blob/main/src/detect.py#L1-L50
+
 **Performance vs YOLOv8**:
 - ~5-10% mAP improvement
 - Improved efficiency (smaller models for same accuracy)
@@ -255,22 +279,34 @@ results = model.train(
 
 ClimbingCrux demonstrates complete production setup:
 
+**GitHub Repository**: https://github.com/mkurc1/climbingcrux_model
+
+**Directory Structure & Links**:
 ```
 climbingcrux_model/
 ├── src/
 │   ├── api.py          # FastAPI backend
+│   │  (https://github.com/mkurc1/climbingcrux_model/blob/main/src/api.py)
 │   ├── detect.py       # Detection pipeline
+│   │  (https://github.com/mkurc1/climbingcrux_model/blob/main/src/detect.py)
 │   └── routes.py       # Route generation logic
+│       (https://github.com/mkurc1/climbingcrux_model/blob/main/src/routes.py)
 ├── notebooks/
 │   └── analysis.ipynb  # Development notebooks
+│       (https://github.com/mkurc1/climbingcrux_model/blob/main/notebooks/analysis.ipynb)
 ├── model/
 │   └── weights/        # Model checkpoints
 ├── datasets/
 │   └── custom/         # Training data
 ├── docker-compose.yml  # Containerization
+│   (https://github.com/mkurc1/climbingcrux_model/blob/main/docker-compose.yml)
 └── tests/
     └── test_*.py       # Validation suite
+        (https://github.com/mkurc1/climbingcrux_model/tree/main/tests)
 ```
+
+**FastAPI Documentation**: https://fastapi.tiangolo.com/  
+**Docker Compose Guide**: https://docs.docker.com/compose/
 
 ### Applicable to RCRI
 
@@ -415,13 +451,79 @@ def generate_route(detections, difficulty_target, user_skill_level):
 
 ---
 
-## References
+## Complete Reference Links
 
-- ClimbingCrux GitHub: https://github.com/mkurc1/climbingcrux_model
+### Primary Project Reference
+- **ClimbingCrux Main Repo**: https://github.com/mkurc1/climbingcrux_model
+- **Clone Command**: `git clone https://github.com/mkurc1/climbingcrux_model.git`
+
+### Key Implementation Files to Study
+1. **Detection Module**
+   - https://github.com/mkurc1/climbingcrux_model/blob/main/src/detect.py
+   - Study: Hold detection and distance calculation logic
+
+2. **Route Generation**
+   - https://github.com/mkurc1/climbingcrux_model/blob/main/src/routes.py
+   - Study: How to synthesize climbing sequences
+
+3. **API Backend**
+   - https://github.com/mkurc1/climbingcrux_model/blob/main/src/api.py
+   - Study: REST endpoint structure and FastAPI usage
+
+4. **Deployment Configuration**
+   - https://github.com/mkurc1/climbingcrux_model/blob/main/docker-compose.yml
+   - Study: Container setup and service orchestration
+
+5. **Test Suite**
+   - https://github.com/mkurc1/climbingcrux_model/tree/main/tests
+   - Study: Testing patterns and validation approaches
+
+### Technical Documentation Links
+
+**Computer Vision & Detection**:
 - ArUco Markers: https://docs.opencv.org/4.8.0/d5/dae/tutorial_aruco_detection.html
-- YOLOv9: https://github.com/WongKinYiu/yolov9
+- YOLOv9 Official: https://github.com/WongKinYiu/yolov9
+- YOLOv8 Ultralytics: https://docs.ultralytics.com/
+- OpenCV Documentation: https://docs.opencv.org/
+
+**Backend & Deployment**:
+- FastAPI: https://fastapi.tiangolo.com/
+- Docker: https://docs.docker.com/
+- Docker Compose: https://docs.docker.com/compose/
+- Poetry (Package Manager): https://python-poetry.org/
+
+**Related Climbing Detection Projects**:
+- ClimbNet (Mask R-CNN): https://github.com/cydivision/climbnet.git
+- RCRI Main Repo: https://github.com/eecse6692/e6792-2026Spring-FinalProject-RCRI-hz3078-yj2923
+
+### Quick Reference Commands
+
+```bash
+# Clone ClimbingCrux to study
+git clone https://github.com/mkurc1/climbingcrux_model.git
+cd climbingcrux_model
+
+# View specific implementation
+cat src/detect.py          # Distance calculation
+cat src/routes.py          # Route synthesis
+cat src/api.py            # FastAPI setup
+
+# View architecture
+cat docker-compose.yml     # Production setup
+cat README.md             # Project overview
+```
+
+### For Future Enhancement
+
+When implementing Phase 1-3 features, refer directly to:
+
+1. **ArUco Calibration**: Study `climbingcrux_model/src/detect.py` lines X-Y
+2. **Distance Measurement**: See `climbingcrux_model/src/routes.py` function `measure_holds()`
+3. **API Pattern**: Reference `climbingcrux_model/src/api.py` endpoint structure
+4. **Testing**: Check `climbingcrux_model/tests/test_detection.py` for patterns
 
 ---
 
 **Last Updated**: 2026-04-17  
-**Status**: Ready for Phase 1 implementation after model training completes
+**Status**: Ready for Phase 1 implementation after model training completes  
+**Difficulty**: Phase 1 (ArUco integration) - Moderate | Phase 2 (Data optimization) - Low | Phase 3 (Architecture) - High
