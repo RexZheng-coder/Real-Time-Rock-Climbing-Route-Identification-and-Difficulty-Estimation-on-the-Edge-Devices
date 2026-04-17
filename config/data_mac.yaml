@@ -1,0 +1,13 @@
+# RCRI 数据集配置 - Mac 本地版本
+path: /Users/jyj/Desktop/RCRI_PROJECT/data
+train: images/train
+val: images/val
+test: images/test
+
+nc: 5
+names:
+  0: 'Crimp'
+  1: 'Jug'
+  2: 'Pinch'
+  3: 'Pocket'
+  4: 'Sloper'
