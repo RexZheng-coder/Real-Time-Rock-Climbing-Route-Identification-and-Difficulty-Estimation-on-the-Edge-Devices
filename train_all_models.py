@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-RCRI 多模型训练脚本
-按顺序训练 YOLOv8n, YOLOv8s, YOLOv8m 模型
+RCRI multi-model training script
+Sequentially train YOLOv8n, YOLOv8s, YOLOv8m models
 """
 
 from pathlib import Path
@@ -12,19 +12,24 @@ import torch
 
 
 def train_model(model_name, epochs, batch_size, output_dir):
-    """训练单个模型"""
+    """Train a single model"""
     print("\n" + "=" * 70)
-    print(f" 开始训练 {model_name.upper()}")
+    print(f" Starting training: {model_name.upper()}")
     print("=" * 70)
 
-    # 加载预训练模型
-    print(f"\n 加载 {model_name} 预训练模型...")
+    # Load pretrained model
+    print(f"\n Loading {model_name} pretrained model...")
     model = YOLO(f'{model_name}.pt')
 
-    # 自动检测设备：GPU 优先，无 GPU 使用 CPU
-    device = 0 if torch.cuda.is_available() else 'cpu'
+    # Device selection: Mac uses MPS, others use CUDA or CPU
+    if torch.backends.mps.is_available():
+        device = 'mps'
+    elif torch.cuda.is_available():
+        device = 0
+    else:
+        device = 'cpu'
 
-    # 训练参数
+    # Training parameters
     train_params = {
         'data': 'config/data.yaml',
         'epochs': epochs,
@@ -36,49 +41,46 @@ def train_model(model_name, epochs, batch_size, output_dir):
         'project': output_dir,
         'name': f'train_{model_name}',
         'verbose': True,
-        'augment': True,  # 强数据增强
-        'mosaic': 1.0,    # 最大混合增强
+        'augment': True,
+        'mosaic': 1.0,
     }
 
-    print(f"\n  训练参数:")
+    print(f"\n Training parameters:")
     for k, v in train_params.items():
         print(f"   {k}: {v}")
 
-    device_type = "GPU (CUDA)" if device != 'cpu' else "CPU"
-    print(f"    使用设备: {device_type}")
+    device_name = "MPS (Mac GPU)" if device == 'mps' else ("CUDA (NVIDIA GPU)" if device == 0 else "CPU")
+    print(f"   Using device: {device_name}")
 
-    # 开始训练
-    print(f"\n 训练进行中（可能需要数小时）...")
+    # Start training
+    print(f"\n Training in progress (may take hours)...")
     print("-" * 70)
 
     try:
         results = model.train(**train_params)
 
         print("-" * 70)
-        print(f"\n {model_name.upper()} 训练完成！")
+        print(f"\n {model_name.upper()} training complete!")
 
-        # 获取最优模型路径
+        # Get best model path
         best_pt = Path(results.save_dir) / "weights" / "best.pt"
-        print(f"    最优模型: {best_pt}")
+        print(f"    Best model: {best_pt}")
 
-        # 导出为 ONNX
-        print(f"\n 导出为 ONNX 格式...")
+        # Export as ONNX
+        print(f"\n Exporting as ONNX format...")
         model = YOLO(str(best_pt))
         onnx_path = model.export(format='onnx', imgsz=416)
-        print(f"    ONNX 导出完成: {onnx_path}")
+        print(f"    ONNX export complete: {onnx_path}")
 
         return True, results, str(best_pt)
 
     except Exception as e:
-        print(f"\n {model_name.upper()} 训练失败: {e}")
+        print(f"\n {model_name.upper()} training failed: {e}")
         return False, None, None
 
 
 def save_training_info(model_name, results, pt_path, onnx_path):
-    """保存训练信息"""
-    info_path = Path(f"weights/models/yolov8{model_name[1]}_*") / "info.json"
-
-    # 根据模型名称确定目录
+    """Save training info"""
     model_dirs = {
         'yolov8n': 'weights/models/yolov8n_fast',
         'yolov8s': 'weights/models/yolov8s_balanced',
@@ -89,33 +91,30 @@ def save_training_info(model_name, results, pt_path, onnx_path):
     if not model_dir.exists():
         return
 
-    # 读取现有的 info.json 并更新
     info_file = model_dir / "info.json"
     if info_file.exists():
         with open(info_file) as f:
             info = json.load(f)
 
-        # 更新时间戳
         info['created_date'] = datetime.now().strftime("%Y-%m-%d")
 
-        # 保存更新
         with open(info_file, 'w') as f:
             json.dump(info, f, indent=2)
 
-        print(f" 更新了 {info_file}")
+        print(f" Updated {info_file}")
 
 
 def main():
-    """主函数"""
+    """Main function"""
     print("""
 
-               RCRI 多模型自动训练脚本
+               RCRI Multi-Model Auto Training Script
 
     """)
 
-    # 训练配置
+    # Training configuration
     models_to_train = [
-        ('yolov8n', 50, 32, 'runs/detect'),   # epochs, batch_size
+        ('yolov8n', 50, 32, 'runs/detect'),
         ('yolov8s', 100, 16, 'runs/detect'),
         ('yolov8m', 100, 8, 'runs/detect'),
     ]
@@ -126,23 +125,23 @@ def main():
         success, results, pt_path = train_model(model_name, epochs, batch_size, output_dir)
 
         if success:
-            results_summary[model_name] = " 成功"
+            results_summary[model_name] = " Success"
             save_training_info(model_name, results, pt_path, None)
         else:
-            results_summary[model_name] = " 失败"
+            results_summary[model_name] = " Failed"
 
-    # 总结
+    # Summary
     print("\n" + "=" * 70)
-    print(" 训练总结")
+    print(" Training Summary")
     print("=" * 70)
 
     for model_name, status in results_summary.items():
         print(f"  {model_name}: {status}")
 
-    print("\n 下一步:")
-    print("   1. 将训练好的模型复制到 weights/models/*/best.onnx")
-    print("   2. 启动 Streamlit 应用")
-    print("   3. 测试三个模型的推理效果")
+    print("\n Next steps:")
+    print("   1. Copy trained models to weights/models/*/best.onnx")
+    print("   2. Start Streamlit app")
+    print("   3. Test three models inference")
 
     print("\n" + "=" * 70)
 
