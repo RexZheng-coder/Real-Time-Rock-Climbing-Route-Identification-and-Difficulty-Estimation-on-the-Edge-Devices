@@ -2,7 +2,7 @@
 PyTorch-based pipeline - 完整的路线分析流程（不依赖 ultralytics）
 
 流程:
-  图像 → 把手检测 (PyTorch) → 颜色识别 → 路线分组 → 难度估计 → 结果
+  图像  把手检测 (PyTorch)  颜色识别  路线分组  难度估计  结果
 
 用于 Jetson/Python 3.6+ 环境
 """

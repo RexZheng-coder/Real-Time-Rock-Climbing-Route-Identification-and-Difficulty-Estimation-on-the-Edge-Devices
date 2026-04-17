@@ -31,7 +31,7 @@ def load_data_config(config_path):
     with open(config_path, 'r') as f:
         config = yaml.safe_load(f)
 
-    print(f"✅ 数据配置已加载: {config_path}")
+    print(f" 数据配置已加载: {config_path}")
     print(f"   - 类别数: {config['nc']}")
     print(f"   - 类别名: {config['names']}")
     return config
@@ -58,19 +58,19 @@ def train_yolov8n(data_config_path, output_dir='runs/detect', model_name='yolov8
     """
 
     print("\n" + "="*60)
-    print("🚀 开始 YOLOv8n 训练")
+    print(" 开始 YOLOv8n 训练")
     print("="*60)
 
     # 验证配置文件存在
     config_path = Path(data_config_path)
     if not config_path.exists():
-        raise FileNotFoundError(f"❌ 数据配置文件不存在: {data_config_path}")
+        raise FileNotFoundError(f" 数据配置文件不存在: {data_config_path}")
 
     # 加载配置
     config = load_data_config(data_config_path)
 
     # 加载预训练模型
-    print(f"\n📦 加载预训练 {model_name} 模型...")
+    print(f"\n 加载预训练 {model_name} 模型...")
     model = YOLO(f'{model_name}.pt')
 
     # 训练参数
@@ -87,17 +87,17 @@ def train_yolov8n(data_config_path, output_dir='runs/detect', model_name='yolov8
         'verbose': True,           # 详细输出
     }
 
-    print("\n⚙️  训练参数:")
+    print("\n  训练参数:")
     for key, value in train_params.items():
         print(f"   - {key}: {value}")
 
     # 开始训练
-    print("\n⏳ 开始训练（这可能需要几小时）...")
+    print("\n 开始训练（这可能需要几小时）...")
     results = model.train(**train_params)
 
     # 训练完成
-    print("\n✅ 训练完成！")
-    print(f"📊 最优模型: {results.save_dir}/weights/best.pt")
+    print("\n 训练完成！")
+    print(f" 最优模型: {results.save_dir}/weights/best.pt")
     print(f"📈 最后一个检查点: {results.save_dir}/weights/last.pt")
 
     return results

@@ -22,11 +22,11 @@ def diagnose_onnx(image_path):
     # 读取图像（任意尺寸）
     image = cv2.imread(image_path)
     if image is None:
-        print(f"❌ 无法读取: {image_path}")
+        print(f" 无法读取: {image_path}")
         return
 
     h_orig, w_orig = image.shape[:2]
-    print(f"\n📸 原始图像尺寸: {w_orig}×{h_orig}")
+    print(f"\n 原始图像尺寸: {w_orig}×{h_orig}")
 
     # 加载 ONNX 模型
     try:
@@ -35,7 +35,7 @@ def diagnose_onnx(image_path):
         input_name = session.get_inputs()[0].name
         output_names = [o.name for o in session.get_outputs()]
     except Exception as e:
-        print(f"❌ 无法加载 ONNX: {e}")
+        print(f" 无法加载 ONNX: {e}")
         return
 
     print(f"\n🔧 模型输入:")
@@ -43,14 +43,14 @@ def diagnose_onnx(image_path):
         print(f"   名称: {inp.name}")
         print(f"   期望形状: {inp.shape}")
 
-    print(f"\n📤 模型输出:")
+    print(f"\n 模型输出:")
     for i, out in enumerate(session.get_outputs()):
         print(f"   [{i}] 名称: {out.name}")
         print(f"   [{i}] 期望形状: {out.shape}")
 
     # 预处理：标准 YOLO 416x416
     input_size = 416
-    print(f"\n⚙️  预处理:")
+    print(f"\n  预处理:")
     print(f"   输入尺寸: {input_size}×{input_size}")
 
     image_resized = cv2.resize(image, (input_size, input_size))
@@ -62,9 +62,9 @@ def diagnose_onnx(image_path):
     print(f"   值域: [{image_batch.min():.4f}, {image_batch.max():.4f}]")
 
     # 运行推理
-    print(f"\n🚀 运行推理...")
+    print(f"\n 运行推理...")
     outputs = session.run(output_names, {input_name: image_batch})
-    print(f"   ✓ 推理成功")
+    print(f"    推理成功")
 
     # 详细分析输出
     for out_idx, output in enumerate(outputs):
@@ -88,11 +88,11 @@ def diagnose_onnx(image_path):
             print(f"  3549 = 52×52({52*52}) + 26×26({26*26}) + 13×13({13*13})")
 
             if d2 == 3549:
-                print(f"  ✓ d2 == 3549！")
+                print(f"   d2 == 3549！")
                 print(f"    d1={d1} 很可能是: 输出头数 或 每个格子的特征")
 
             if d1 == 9:
-                print(f"  ✓ d1 == 9！")
+                print(f"   d1 == 9！")
                 print(f"    可能含义:")
                 print(f"      - 3 个尺度 × 3 个 anchor")
                 print(f"      - 或 9 个输出通道")
@@ -106,7 +106,7 @@ def diagnose_onnx(image_path):
             for scale_h, scale_w in [(52, 52), (26, 26), (13, 13)]:
                 grid_size = scale_h * scale_w
                 if 3549 % grid_size == 0:
-                    print(f"    ✓ 3549 / {grid_size} = {3549 // grid_size}")
+                    print(f"     3549 / {grid_size} = {3549 // grid_size}")
 
         # 打印前几个值的详细信息
         print(f"\n【样本数据】")

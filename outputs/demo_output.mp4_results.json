@@ -1,0 +1,891 @@
+{
+  "total_frames": 43,
+  "successful_frames": 26,
+  "avg_inference_time": 0.027086451996204464,
+  "avg_fps": 37.96470582200966,
+  "results": [
+    {
+      "image_path": "/tmp/rcri_frame_33.jpg",
+      "status": "success",
+      "routes": {
+        "white_1": {
+          "color": "white_1",
+          "num_holds": 2,
+          "difficulty_score": 5.800000000000018,
+          "v_grade": "V5",
+          "grade_description": "很难 - 需要专业技巧",
+          "features": {
+            "hold_count": 8.0,
+            "vertical_spacing": 10.0,
+            "vertical_linearity": 8.526512829121202e-14,
+            "hold_density": 6.0,
+            "type_difficulty": 4.5
+          },
+          "holds": [
+            {
+              "class_id": 4,
+              "class_name": "Sloper",
+              "confidence": 0.7284034490585327,
+              "bbox": [
+                463,
+                66,
+                601,
+                169
+              ],
+              "color": "white",
+              "color_confidence": 0.46579459077249424
+            },
+            {
+              "class_id": 1,
+              "class_name": "Jug",
+              "confidence": 0.4209921956062317,
+              "bbox": [
+                239,
+                233,
+                285,
+                268
+              ],
+              "color": "white",
+              "color_confidence": 0.49731182795698925
+            }
+          ]
+        },
+        "white_2": {
+          "color": "white_2",
+          "num_holds": 3,
+          "difficulty_score": 5.4,
+          "v_grade": "V5",
+          "grade_description": "很难 - 需要专业技巧",
+          "features": {
+            "hold_count": 8.0,
+            "vertical_spacing": 0.0,
+            "vertical_linearity": 10.0,
+            "hold_density": 6.0,
+            "type_difficulty": 5.0
+          },
+          "holds": [
+            {
+              "class_id": 2,
+              "class_name": "Pinch",
+              "confidence": 0.5265480279922485,
+              "bbox": [
+                181,
+                289,
+                215,
+                322
+              ],
+              "color": "white",
+              "color_confidence": 0.49617903930131
+            },
+            {
+              "class_id": 4,
+              "class_name": "Sloper",
+              "confidence": 0.707295298576355,
+              "bbox": [
+                225,
+                264,
+                342,
+                354
+              ],
+              "color": "white",
+              "color_confidence": 0.3013217432722077
+            },
+            {
+              "class_id": 1,
+              "class_name": "Jug",
+              "confidence": 0.33828336000442505,
+              "bbox": [
+                18,
+                317,
+                94,
+                385
+              ],
+              "color": "white",
+              "color_confidence": 0.3398589494163424
+            }
+          ]
+        }
+      },
+      "summary": {
+        "num_routes": 2,
+        "total_holds": 5,
+        "avg_difficulty_score": 5.6000000000000085,
+        "difficulty_range": "5.4 - 5.8",
+        "grade_range": "V5 - V5",
+        "easiest_route": {
+          "color": "white_2",
+          "difficulty_score": 5.4,
+          "v_grade": "V5"
+        },
+        "hardest_route": {
+          "color": "white_1",
+          "difficulty_score": 5.800000000000018,
+          "v_grade": "V5"
+        }
+      },
+      "frame_id": 33,
+      "inference_time": 0.03140687942504883
+    },
+    {
+      "image_path": "/tmp/rcri_frame_34.jpg",
+      "status": "no_detections",
+      "routes": {},
+      "summary": {},
+      "frame_id": 34,
+      "inference_time": 0.026098012924194336
+    },
+    {
+      "image_path": "/tmp/rcri_frame_35.jpg",
+      "status": "no_detections",
+      "routes": {},
+      "summary": {},
+      "frame_id": 35,
+      "inference_time": 0.021537065505981445
+    },
+    {
+      "image_path": "/tmp/rcri_frame_36.jpg",
+      "status": "no_detections",
+      "routes": {},
+      "summary": {},
+      "frame_id": 36,
+      "inference_time": 0.022907018661499023
+    },
+    {
+      "image_path": "/tmp/rcri_frame_37.jpg",
+      "status": "success",
+      "routes": {
+        "white_1": {
+          "color": "white_1",
+          "num_holds": 3,
+          "difficulty_score": 4.264453125,
+          "v_grade": "V4",
+          "grade_description": "困难 - 需要技巧",
+          "features": {
+            "hold_count": 8.0,
+            "vertical_spacing": 0.2578125,
+            "vertical_linearity": 10.0,
+            "hold_density": 3.0,
+            "type_difficulty": 2.0
+          },
+          "holds": [
+            {
+              "class_id": 0,
+              "class_name": "Crimp",
+              "confidence": 0.5028014183044434,
+              "bbox": [
+                218,
+                89,
+                296,
+                138
+              ],
+              "color": "white",
+              "color_confidence": 0.3130948473908763
+            },
+            {
+              "class_id": 0,
+              "class_name": "Crimp",
+              "confidence": 0.39361196756362915,
+              "bbox": [
+                240,
+                147,
+                320,
+                204
+              ],
+              "color": "white",
+              "color_confidence": 0.3945857260049221
+            },
+            {
+              "class_id": 0,
+              "class_name": "Crimp",
+              "confidence": 0.45019954442977905,
+              "bbox": [
+                54,
+                167,
+                106,
+                199
+              ],
+              "color": "white",
+              "color_confidence": 0.4008142116950407
+            }
+          ]
+        },
+        "white_2": {
+          "color": "white_2",
+          "num_holds": 3,
+          "difficulty_score": 4.933333333333334,
+          "v_grade": "V4",
+          "grade_description": "困难 - 需要技巧",
+          "features": {
+            "hold_count": 8.0,
+            "vertical_spacing": 0.0,
+            "vertical_linearity": 10.0,
+            "hold_density": 3.0,
+            "type_difficulty": 5.666666666666667
+          },
+          "holds": [
+            {
+              "class_id": 0,
+              "class_name": "Crimp",
+              "confidence": 0.4359414577484131,
+              "bbox": [
+                425,
+                222,
+                492,
+                267
+              ],
+              "color": "white",
+              "color_confidence": 0.4869511184755592
+            },
+            {
+              "class_id": 4,
+              "class_name": "Sloper",
+              "confidence": 0.5858422517776489,
+              "bbox": [
+                254,
+                227,
+                314,
+                270
+              ],
+              "color": "white",
+              "color_confidence": 0.3453065134099617
+            },
+            {
+              "class_id": 4,
+              "class_name": "Sloper",
+              "confidence": 0.5851489901542664,
+              "bbox": [
+                542,
+                261,
+                608,
+                312
+              ],
+              "color": "white",
+              "color_confidence": 0.49702048417132216
+            }
+          ]
+        },
+        "white_3": {
+          "color": "white_3",
+          "num_holds": 4,
+          "difficulty_score": 4.6,
+          "v_grade": "V4",
+          "grade_description": "困难 - 需要技巧",
+          "features": {
+            "hold_count": 8.0,
+            "vertical_spacing": 0.0,
+            "vertical_linearity": 10.0,
+            "hold_density": 3.0,
+            "type_difficulty": 4.0
+          },
+          "holds": [
+            {
+              "class_id": 2,
+              "class_name": "Pinch",
+              "confidence": 0.49882936477661133,
+              "bbox": [
+                141,
+                316,
+                220,
+                361
+              ],
+              "color": "white",
+              "color_confidence": 0.4115304709141274
+            },
+            {
+              "class_id": 0,
+              "class_name": "Crimp",
+              "confidence": 0.3713586926460266,
+              "bbox": [
+                221,
+                340,
+                277,
+                374
+              ],
+              "color": "white",
+              "color_confidence": 0.37010443864229764
+            },
+            {
+              "class_id": 0,
+              "class_name": "Crimp",
+              "confidence": 0.3698275685310364,
+              "bbox": [
+                451,
+                352,
+                497,
+                384
+              ],
+              "color": "white",
+              "color_confidence": 0.5
+            },
+            {
+              "class_id": 2,
+              "class_name": "Pinch",
+              "confidence": 0.40593260526657104,
+              "bbox": [
+                344,
+                376,
+                395,
+                414
+              ],
+              "color": "white",
+              "color_confidence": 0.3524590163934426
+            }
+          ]
+        },
+        "white_4": {
+          "color": "white_4",
+          "num_holds": 2,
+          "difficulty_score": 4.35,
+          "v_grade": "V4",
+          "grade_description": "困难 - 需要技巧",
+          "features": {
+            "hold_count": 8.0,
+            "vertical_spacing": 0.0,
+            "vertical_linearity": 10.0,
+            "hold_density": 1.0,
+            "type_difficulty": 4.75
+          },
+          "holds": [
+            {
+              "class_id": 4,
+              "class_name": "Sloper",
+              "confidence": 0.5222114324569702,
+              "bbox": [
+                55,
+                482,
+                118,
+                521
+              ],
+              "color": "white",
+              "color_confidence": 0.49669042769857435
+            },
+            {
+              "class_id": 0,
+              "class_name": "Crimp",
+              "confidence": 0.35924988985061646,
+              "bbox": [
+                305,
+                487,
+                355,
+                516
+              ],
+              "color": "white",
+              "color_confidence": 0.4809027777777778
+            }
+          ]
+        }
+      },
+      "summary": {
+        "num_routes": 4,
+        "total_holds": 12,
+        "avg_difficulty_score": 4.536946614583333,
+        "difficulty_range": "4.3 - 4.9",
+        "grade_range": "V4 - V4",
+        "easiest_route": {
+          "color": "white_1",
+          "difficulty_score": 4.264453125,
+          "v_grade": "V4"
+        },
+        "hardest_route": {
+          "color": "white_2",
+          "difficulty_score": 4.933333333333334,
+          "v_grade": "V4"
+        }
+      },
+      "frame_id": 37,
+      "inference_time": 0.03286099433898926
+    },
+    {
+      "image_path": "/tmp/rcri_frame_38.jpg",
+      "status": "success",
+      "routes": {
+        "white_1": {
+          "color": "white_1",
+          "num_holds": 3,
+          "difficulty_score": 4.635667966756239,
+          "v_grade": "V4",
+          "grade_description": "困难 - 需要技巧",
+          "features": {
+            "hold_count": 8.0,
+            "vertical_spacing": 2.515625,
+            "vertical_linearity": 7.367141917114525,
+            "hold_density": 3.0,
+            "type_difficulty": 3.6666666666666665
+          },
+          "holds": [
+            {
+              "class_id": 1,
+              "class_name": "Jug",
+              "confidence": 0.32629427313804626,
+              "bbox": [
+                76,
+                134,
+                150,
+                180
+              ],
+              "color": "white",
+              "color_confidence": 0.4930737551478847
+            },
+            {
+              "class_id": 0,
+              "class_name": "Crimp",
+              "confidence": 0.3864072859287262,
+              "bbox": [
+                149,
+                154,
+                232,
+                209
+              ],
+              "color": "white",
+              "color_confidence": 0.3862953862953863
+            },
+            {
+              "class_id": 4,
+              "class_name": "Sloper",
+              "confidence": 0.36475253105163574,
+              "bbox": [
+                163,
+                236,
+                226,
+                280
+              ],
+              "color": "white",
+              "color_confidence": 0.41964285714285715
+            }
+          ]
+        },
+        "white_2": {
+          "color": "white_2",
+          "num_holds": 2,
+          "difficulty_score": 2.6000000000000316,
+          "v_grade": "V1",
+          "grade_description": "容易 - 简单技巧",
+          "features": {
+            "hold_count": 8.0,
+            "vertical_spacing": 0.0,
+            "vertical_linearity": 1.5631940186722204e-13,
+            "hold_density": 3.0,
+            "type_difficulty": 4.0
+          },
+          "holds": [
+            {
+              "class_id": 2,
+              "class_name": "Pinch",
+              "confidence": 0.4535747468471527,
+              "bbox": [
+                40,
+                325,
+                125,
+                369
+              ],
+              "color": "white",
+              "color_confidence": 0.49124579124579126
+            },
+            {
+              "class_id": 0,
+              "class_name": "Crimp",
+              "confidence": 0.38034728169441223,
+              "bbox": [
+                123,
+                352,
+                181,
+                385
+              ],
+              "color": "white",
+              "color_confidence": 0.5
+            }
+          ]
+        },
+        "white_3": {
+          "color": "white_3",
+          "num_holds": 3,
+          "difficulty_score": 5.9131510416666675,
+          "v_grade": "V5",
+          "grade_description": "很难 - 需要专业技巧",
+          "features": {
+            "hold_count": 8.0,
+            "vertical_spacing": 4.5859375,
+            "vertical_linearity": 10.0,
+            "hold_density": 6.0,
+            "type_difficulty": 1.8333333333333333
+          },
+          "holds": [
+            {
+              "class_id": 0,
+              "class_name": "Crimp",
+              "confidence": 0.47743383049964905,
+              "bbox": [
+                361,
+                376,
+                411,
+                408
+              ],
+              "color": "white",
+              "color_confidence": 0.3815165876777251
+            },
+            {
+              "class_id": 1,
+              "class_name": "Jug",
+              "confidence": 0.53416907787323,
+              "bbox": [
+                365,
+                443,
+                539,
+                519
+              ],
+              "color": "white",
+              "color_confidence": 0.3666384817737693
+            },
+            {
+              "class_id": 0,
+              "class_name": "Crimp",
+              "confidence": 0.35912445187568665,
+              "bbox": [
+                201,
+                506,
+                252,
+                535
+              ],
+              "color": "white",
+              "color_confidence": 0.4035532994923858
+            }
+          ]
+        },
+        "red_1": {
+          "color": "red_1",
+          "num_holds": 2,
+          "difficulty_score": 4.532812500000004,
+          "v_grade": "V4",
+          "grade_description": "困难 - 需要技巧",
+          "features": {
+            "hold_count": 8.0,
+            "vertical_spacing": 9.53125,
+            "vertical_linearity": 1.9539925233402755e-14,
+            "hold_density": 3.0,
+            "type_difficulty": 1.75
+          },
+          "holds": [
+            {
+              "class_id": 1,
+              "class_name": "Jug",
+              "confidence": 0.4654456675052643,
+              "bbox": [
+                190,
+                107,
+                288,
+                174
+              ],
+              "color": "red",
+              "color_confidence": 0.3519044911881751
+            },
+            {
+              "class_id": 0,
+              "class_name": "Crimp",
+              "confidence": 0.45432886481285095,
+              "bbox": [
+                342,
+                238,
+                416,
+                284
+              ],
+              "color": "red",
+              "color_confidence": 0.34397944199706315
+            }
+          ]
+        }
+      },
+      "summary": {
+        "num_routes": 4,
+        "total_holds": 10,
+        "avg_difficulty_score": 4.420407877105736,
+        "difficulty_range": "2.6 - 5.9",
+        "grade_range": "V1 - V5",
+        "easiest_route": {
+          "color": "white_2",
+          "difficulty_score": 2.6000000000000316,
+          "v_grade": "V1"
+        },
+        "hardest_route": {
+          "color": "white_3",
+          "difficulty_score": 5.9131510416666675,
+          "v_grade": "V5"
+        }
+      },
+      "frame_id": 38,
+      "inference_time": 0.02624201774597168
+    },
+    {
+      "image_path": "/tmp/rcri_frame_39.jpg",
+      "status": "success",
+      "routes": {
+        "white_1": {
+          "color": "white_1",
+          "num_holds": 3,
+          "difficulty_score": 6.465973613415868,
+          "v_grade": "V6",
+          "grade_description": "困难很多 - 高阶技巧",
+          "features": {
+            "hold_count": 8.0,
+            "vertical_spacing": 8.78125,
+            "vertical_linearity": 8.68663890041267,
+            "hold_density": 3.0,
+            "type_difficulty": 3.6666666666666665
+          },
+          "holds": [
+            {
+              "class_id": 1,
+              "class_name": "Jug",
+              "confidence": 0.352114200592041,
+              "bbox": [
+                14,
+                123,
+                88,
+                165
+              ],
+              "color": "white",
+              "color_confidence": 0.4368811881188119
+            },
+            {
+              "class_id": 4,
+              "class_name": "Sloper",
+              "confidence": 0.4218562841415405,
+              "bbox": [
+                104,
+                230,
+                165,
+                269
+              ],
+              "color": "white",
+              "color_confidence": 0.3753910323253389
+            },
+            {
+              "class_id": 0,
+              "class_name": "Crimp",
+              "confidence": 0.39225977659225464,
+              "bbox": [
+                64,
+                343,
+                123,
+                373
+              ],
+              "color": "white",
+              "color_confidence": 0.47558386411889597
+            }
+          ]
+        },
+        "white_2": {
+          "color": "white_2",
+          "num_holds": 2,
+          "difficulty_score": 2.7500000000001252,
+          "v_grade": "V1",
+          "grade_description": "容易 - 简单技巧",
+          "features": {
+            "hold_count": 8.0,
+            "vertical_spacing": 0.0,
+            "vertical_linearity": 6.252776074688882e-13,
+            "hold_density": 6.0,
+            "type_difficulty": 1.75
+          },
+          "holds": [
+            {
+              "class_id": 1,
+              "class_name": "Jug",
+              "confidence": 0.49746376276016235,
+              "bbox": [
+                321,
+                455,
+                500,
+                521
+              ],
+              "color": "white",
+              "color_confidence": 0.31190677072347606
+            },
+            {
+              "class_id": 0,
+              "class_name": "Crimp",
+              "confidence": 0.3296658396720886,
+              "bbox": [
+                150,
+                500,
+                197,
+                523
+              ],
+              "color": "white",
+              "color_confidence": 0.44046242774566474
+            }
+          ]
+        },
+        "red_1": {
+          "color": "red_1",
+          "num_holds": 2,
+          "difficulty_score": 4.650000000000002,
+          "v_grade": "V4",
+          "grade_description": "困难 - 需要技巧",
+          "features": {
+            "hold_count": 8.0,
+            "vertical_spacing": 10.0,
+            "vertical_linearity": 1.2434497875801753e-14,
+            "hold_density": 3.0,
+            "type_difficulty": 1.75
+          },
+          "holds": [
+            {
+              "class_id": 1,
+              "class_name": "Jug",
+              "confidence": 0.4936835765838623,
+              "bbox": [
+                129,
+                106,
+                228,
+                165
+              ],
+              "color": "red",
+              "color_confidence": 0.4762108872696099
+            },
+            {
+              "class_id": 0,
+              "class_name": "Crimp",
+              "confidence": 0.48631206154823303,
+              "bbox": [
+                292,
+                243,
+                364,
+                284
+              ],
+              "color": "red",
+              "color_confidence": 0.4745977984758679
+            }
+          ]
+        }
+      },
+      "summary": {
+        "num_routes": 3,
+        "total_holds": 7,
+        "avg_difficulty_score": 4.621991204471999,
+        "difficulty_range": "2.8 - 6.5",
+        "grade_range": "V1 - V6",
+        "easiest_route": {
+          "color": "white_2",
+          "difficulty_score": 2.7500000000001252,
+          "v_grade": "V1"
+        },
+        "hardest_route": {
+          "color": "white_1",
+          "difficulty_score": 6.465973613415868,
+          "v_grade": "V6"
+        }
+      },
+      "frame_id": 39,
+      "inference_time": 0.02501988410949707
+    },
+    {
+      "image_path": "/tmp/rcri_frame_40.jpg",
+      "status": "no_detections",
+      "routes": {},
+      "summary": {},
+      "frame_id": 40,
+      "inference_time": 0.02428603172302246
+    },
+    {
+      "image_path": "/tmp/rcri_frame_41.jpg",
+      "status": "success",
+      "routes": {
+        "yellow_1": {
+          "color": "yellow_1",
+          "num_holds": 4,
+          "difficulty_score": 7.893670611960193,
+          "v_grade": "V8",
+          "grade_description": "精英级 - 大师候选",
+          "features": {
+            "hold_count": 8.0,
+            "vertical_spacing": 10.0,
+            "vertical_linearity": 8.968353059800963,
+            "hold_density": 6.0,
+            "type_difficulty": 6.0
+          },
+          "holds": [
+            {
+              "class_id": 1,
+              "class_name": "Jug",
+              "confidence": 0.3417743444442749,
+              "bbox": [
+                461,
+                29,
+                507,
+                66
+              ],
+              "color": "yellow",
+              "color_confidence": 0.5615835777126099
+            },
+            {
+              "class_id": 4,
+              "class_name": "Sloper",
+              "confidence": 0.7539330124855042,
+              "bbox": [
+                579,
+                192,
+                658,
+                261
+              ],
+              "color": "yellow",
+              "color_confidence": 0.5397539753975398
+            },
+            {
+              "class_id": 4,
+              "class_name": "Sloper",
+              "confidence": 0.5910577774047852,
+              "bbox": [
+                589,
+                288,
+                645,
+                367
+              ],
+              "color": "yellow",
+              "color_confidence": 0.43187422934648584
+            },
+            {
+              "class_id": 4,
+              "class_name": "Sloper",
+              "confidence": 0.44619491696357727,
+              "bbox": [
+                567,
+                358,
+                633,
+                402
+              ],
+              "color": "yellow",
+              "color_confidence": 0.6106271777003485
+            }
+          ]
+        }
+      },
+      "summary": {
+        "num_routes": 1,
+        "total_holds": 4,
+        "avg_difficulty_score": 7.893670611960193,
+        "difficulty_range": "7.9 - 7.9",
+        "grade_range": "V8 - V8",
+        "easiest_route": {
+          "color": "yellow_1",
+          "difficulty_score": 7.893670611960193,
+          "v_grade": "V8"
+        },
+        "hardest_route": {
+          "color": "yellow_1",
+          "difficulty_score": 7.893670611960193,
+          "v_grade": "V8"
+        }
+      },
+      "frame_id": 41,
+      "inference_time": 0.025822162628173828
+    },
+    {
+      "image_path": "/tmp/rcri_frame_42.jpg",
+      "status": "no_detections",
+      "routes": {},
+      "summary": {},
+      "frame_id": 42,
+      "inference_time": 0.020562171936035156
+    }
+  ]
+}

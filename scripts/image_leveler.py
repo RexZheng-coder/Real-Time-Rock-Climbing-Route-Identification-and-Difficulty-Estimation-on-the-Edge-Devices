@@ -79,7 +79,7 @@ class ImageLeveler:
             angle_deg = np.degrees(angle_rad)
 
             if self.verbose:
-                print(f"  📐 线性拟合: slope={slope:.4f}, angle={angle_deg:.2f}°")
+                print(f"   线性拟合: slope={slope:.4f}, angle={angle_deg:.2f}°")
 
             return angle_deg, "fitted"
         else:
@@ -188,19 +188,19 @@ class ImageLeveler:
 
         tilt_angle, _ = self.estimate_tilt(detections)
 
-        # 角度 → 得分
-        # 0° → 1.0
-        # 45° → 0.0
+        # 角度  得分
+        # 0°  1.0
+        # 45°  0.0
         score = max(0, 1.0 - abs(tilt_angle) / 45.0)
 
         is_level = abs(tilt_angle) < 5.0  # 5° 以内认为是水平的
 
         if is_level:
-            description = f"✅ 图像竖直 ({tilt_angle:.1f}°)"
+            description = f" 图像竖直 ({tilt_angle:.1f}°)"
         elif abs(tilt_angle) < 15:
-            description = f"⚠️ 轻微倾斜 ({tilt_angle:.1f}°)"
+            description = f" 轻微倾斜 ({tilt_angle:.1f}°)"
         else:
-            description = f"❌ 明显倾斜 ({tilt_angle:.1f}°)"
+            description = f" 明显倾斜 ({tilt_angle:.1f}°)"
 
         return {
             'score': float(score),
@@ -234,12 +234,12 @@ def test_image_leveler():
 
     # 检测倾斜
     tilt_angle, method = leveler.estimate_tilt(detections)
-    print(f"\n📐 检测到的倾斜角度: {tilt_angle:.2f}°")
+    print(f"\n 检测到的倾斜角度: {tilt_angle:.2f}°")
     print(f"   方法: {method}")
 
     # 检查竖直性
     levelness = leveler.check_horizontality(detections)
-    print(f"\n📊 竖直性检查:")
+    print(f"\n 竖直性检查:")
     print(f"   {levelness['description']}")
     print(f"   得分: {levelness['score']:.2f}")
 
@@ -249,11 +249,11 @@ def test_image_leveler():
 
     print(f"\n🔧 纠正后的坐标:")
     for i, (orig, corr) in enumerate(zip(detections, corrected)):
-        print(f"   {i+1}. {orig['bbox']} → {corr['bbox']}")
+        print(f"   {i+1}. {orig['bbox']}  {corr['bbox']}")
 
     # 验证纠正效果
     tilt_after = leveler.estimate_tilt(corrected)
-    print(f"\n✅ 纠正后的倾斜: {tilt_after[0]:.2f}°")
+    print(f"\n 纠正后的倾斜: {tilt_after[0]:.2f}°")
 
 
 if __name__ == "__main__":

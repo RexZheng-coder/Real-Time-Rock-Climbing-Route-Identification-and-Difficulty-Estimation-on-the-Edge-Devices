@@ -125,9 +125,9 @@ def debug_onnx_output(model_path='weights/best.onnx',
             for p in possibilities:
                 try:
                     if len(p) == 3 and p[0] * p[1] == 3549:
-                        print(f"    ✓ {p[2]}")
+                        print(f"     {p[2]}")
                     elif len(p) == 4 and p[0] * p[1] * p[2] == 3549:
-                        print(f"    ✓ {p[3]}")
+                        print(f"     {p[3]}")
                 except:
                     pass
 

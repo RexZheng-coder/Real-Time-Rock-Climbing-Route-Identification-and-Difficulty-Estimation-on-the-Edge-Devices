@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-End-to-end route analysis: Load image → Detect holds → Estimate difficulty
+End-to-end route analysis: Load image  Detect holds  Estimate difficulty
 
 Usage:
     python3 analyze_route.py <image_path> [model_path] [conf_threshold]
@@ -58,7 +58,7 @@ def run_inference(image_path, model_path, conf_threshold):
         import cv2
         import onnxruntime as ort
     except ImportError as e:
-        print(f"❌ Missing dependency: {e}")
+        print(f" Missing dependency: {e}")
         print("   Install with: pip install numpy opencv-python onnxruntime")
         sys.exit(1)
 
@@ -66,7 +66,7 @@ def run_inference(image_path, model_path, conf_threshold):
     try:
         sess = ort.InferenceSession(model_path)
     except Exception as e:
-        print(f"❌ Failed to load model: {e}")
+        print(f" Failed to load model: {e}")
         print(f"   Check path: {os.path.abspath(model_path)}")
         sys.exit(1)
 
@@ -76,7 +76,7 @@ def run_inference(image_path, model_path, conf_threshold):
         if img is None:
             raise ValueError(f"Cannot read image: {image_path}")
     except Exception as e:
-        print(f"❌ Failed to load image: {e}")
+        print(f" Failed to load image: {e}")
         sys.exit(1)
 
     # Preprocess
@@ -125,58 +125,58 @@ def main():
     args = parse_arguments()
 
     print("=" * 60)
-    print("🧗 RCRI Route Difficulty Analyzer")
+    print(" RCRI Route Difficulty Analyzer")
     print("=" * 60)
 
     # Check files exist
     if not os.path.exists(args.image_path):
-        print(f"❌ Image not found: {args.image_path}")
+        print(f" Image not found: {args.image_path}")
         sys.exit(1)
 
     if not os.path.exists(args.model):
-        print(f"❌ Model not found: {args.model}")
+        print(f" Model not found: {args.model}")
         print(f"   Looked in: {os.path.abspath(args.model)}")
         sys.exit(1)
 
-    print(f"\n📸 Image: {args.image_path}")
+    print(f"\n Image: {args.image_path}")
     print(f"🤖 Model: {args.model}")
-    print(f"⚙️  Confidence: {args.conf}")
+    print(f"  Confidence: {args.conf}")
 
     # Run inference
-    print(f"\n⏳ Running inference...")
+    print(f"\n Running inference...")
     start = time.time()
     results = run_inference(args.image_path, args.model, args.conf)
     inference_time = time.time() - start
 
-    print(f"✅ Inference: {inference_time:.2f}s")
-    print(f"📊 Detections: {len(results['detections'])}")
+    print(f" Inference: {inference_time:.2f}s")
+    print(f" Detections: {len(results['detections'])}")
 
     # Estimate difficulty
     if len(results['detections']) >= 2:
-        print(f"\n⏳ Estimating difficulty...")
+        print(f"\n Estimating difficulty...")
         difficulty, features = estimate_difficulty(
             results['detections'],
             results['image_shape']
         )
 
-        print(f"\n📊 RESULTS")
+        print(f"\n RESULTS")
         print("=" * 60)
-        print(f"🎯 Estimated Difficulty: {difficulty:.2f}/10.0")
+        print(f" Estimated Difficulty: {difficulty:.2f}/10.0")
 
         # Convert to climbing grades
         if difficulty < 3:
-            grade = "🟢 Very Easy (5.5-5.6)"
+            grade = " Very Easy (5.5-5.6)"
         elif difficulty < 5:
-            grade = "🟡 Easy to Moderate (5.7-5.8)"
+            grade = " Easy to Moderate (5.7-5.8)"
         elif difficulty < 7:
             grade = "🟠 Intermediate (5.9-5.10)"
         else:
-            grade = "🔴 Hard to Expert (5.11+)"
+            grade = " Hard to Expert (5.11+)"
 
         print(f"📈 Grade Estimate: {grade}")
 
         if args.verbose:
-            print(f"\n💡 Feature Breakdown:")
+            print(f"\n Feature Breakdown:")
             for feature, value in features.items():
                 print(f"  {feature:20s}: {value:5.2f}")
 
@@ -203,10 +203,10 @@ def main():
             with open(args.output, 'w') as f:
                 json.dump(output_data, f, indent=2)
 
-            print(f"\n✅ Results saved to: {args.output}")
+            print(f"\n Results saved to: {args.output}")
 
     else:
-        print(f"\n⚠️  Insufficient detections ({len(results['detections'])})")
+        print(f"\n  Insufficient detections ({len(results['detections'])})")
         print(f"   Need at least 2 holds for difficulty estimation")
 
     print("\n" + "=" * 60)

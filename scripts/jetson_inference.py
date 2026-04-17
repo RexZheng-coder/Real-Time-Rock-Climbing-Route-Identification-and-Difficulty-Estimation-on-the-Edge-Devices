@@ -31,16 +31,16 @@ class JetsonInference:
         Args:
             onnx_model_path: ONNX 模型路径
         """
-        print("🚀 初始化 RCRI Jetson 推理引擎...")
+        print(" 初始化 RCRI Jetson 推理引擎...")
 
         try:
             import onnxruntime as ort
             self.session = ort.InferenceSession(onnx_model_path)
             self.input_name = self.session.get_inputs()[0].name
             self.output_names = [o.name for o in self.session.get_outputs()]
-            print(f"✅ ONNX 模型加载成功: {onnx_model_path}")
+            print(f" ONNX 模型加载成功: {onnx_model_path}")
         except Exception as e:
-            print(f"❌ 错误: {e}")
+            print(f" 错误: {e}")
             sys.exit(1)
 
         self.color_recognizer = ColorRecognizer()
@@ -78,7 +78,7 @@ class JetsonInference:
             outputs = self.session.run(self.output_names, {self.input_name: image_batch})
             predictions = outputs[0][0]  # [N, 85]
         except Exception as e:
-            print(f"⚠️ 推理失败: {e}")
+            print(f" 推理失败: {e}")
             return []
 
         # 解析预测

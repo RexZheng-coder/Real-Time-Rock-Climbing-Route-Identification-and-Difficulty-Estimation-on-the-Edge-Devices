@@ -13,7 +13,7 @@ The repository (assigned by the Github Classroom) will become (after students ac
 Students need to maintain this repo to have a "professional look":
 * Remove the instructions (this text)
 * Provide description of the topic/project
-* Provide organization of this repo 
+* Provide organization of this repo
 * Add all relevant links: name of Google docs and link to them, links to public repos used, etc.
 * For paper reviews it should include the organization of the directory, brief description how to run the code, what is in the code, links to relevant papers, links to relevant githubs, etc...
 
@@ -30,13 +30,13 @@ Students need to maintain this repo to have a "professional look":
 
 
 ## INSTRUCTIONS for (re) naming the student's repository for the final project with one student:
-* Students need to use the following naming rules for the repository with their solutions: e6792-2026Spring-FinalProject-GroupID-UNI 
-(the first part "e6792-2026Spring-FinalProject" will probably be inherited from the assignment, so only UNI needs to be added) 
-* Initially, the system may give the repo a name which ends with a student's Github userid. 
+* Students need to use the following naming rules for the repository with their solutions: e6792-2026Spring-FinalProject-GroupID-UNI
+(the first part "e6792-2026Spring-FinalProject" will probably be inherited from the assignment, so only UNI needs to be added)
+* Initially, the system may give the repo a name which ends with a student's Github userid.
 The student must change that name and replace it with the name requested in the point above (containing their UNI)
 * Good Example: e6792-2026Spring-FinalProject-GroupID-zz9999;   Bad example: e6792-2026Spring-FinalProject-ee6040-2026Spring-FinalProject-GroupID-zz9999.
 * This change can be done from the "Settings" tab which is located on the repo page.
 
-## INSTRUCTIONS for naming the students' repository for the final project with more students. 
-(Students need to use a 4-letter groupID/teamID): 
+## INSTRUCTIONS for naming the students' repository for the final project with more students.
+(Students need to use a 4-letter groupID/teamID):
 * Template: e6792-2026Spring-FinalProject-GroupID-UNI1-UNI2-UNI3. -> Example: e6792-2026Spring-FinalProject-MEME-zz9999-aa9999-aa0000.

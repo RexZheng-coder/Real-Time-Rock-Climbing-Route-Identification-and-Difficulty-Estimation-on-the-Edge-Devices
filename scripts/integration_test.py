@@ -1,5 +1,5 @@
 """
-完整管道集成测试 - 验证 detection → color → route → difficulty
+完整管道集成测试 - 验证 detection  color  route  difficulty
 """
 
 import json
@@ -27,10 +27,10 @@ def test_pipeline_on_multiple_images(test_dir: str = "data/images/test", max_ima
     test_images = sorted(test_path.glob("*.jpg"))[:max_images]
 
     if not test_images:
-        print(f"⚠️  未找到测试图像: {test_dir}")
+        print(f"  未找到测试图像: {test_dir}")
         return
 
-    print(f"\n📊 测试配置:")
+    print(f"\n 测试配置:")
     print(f"   图像目录: {test_dir}")
     print(f"   图像数量: {len(test_images)}")
     print(f"\n")
@@ -54,7 +54,7 @@ def test_pipeline_on_multiple_images(test_dir: str = "data/images/test", max_ima
                 total_holds = result['summary'].get('total_holds', 0)
                 difficulty_range = result['summary'].get('difficulty_range', 'N/A')
 
-                print(f"  ✅ 成功")
+                print(f"   成功")
                 print(f"     - 检测到的把手: {total_holds}")
                 print(f"     - 分组的路线: {num_routes}")
                 print(f"     - 难度范围: {difficulty_range}")
@@ -67,13 +67,13 @@ def test_pipeline_on_multiple_images(test_dir: str = "data/images/test", max_ima
 
                 success_count += 1
             elif status == 'no_detections':
-                print(f"  ⚠️  未检测到把手")
+                print(f"    未检测到把手")
                 error_count += 1
             elif status == 'no_routes':
-                print(f"  ⚠️  无法形成路线 (需要至少 2 个把手)")
+                print(f"    无法形成路线 (需要至少 2 个把手)")
                 error_count += 1
             else:
-                print(f"  ❌ 错误: {result.get('error', 'Unknown error')}")
+                print(f"   错误: {result.get('error', 'Unknown error')}")
                 error_count += 1
 
             results.append({
@@ -83,23 +83,23 @@ def test_pipeline_on_multiple_images(test_dir: str = "data/images/test", max_ima
             })
 
         except Exception as e:
-            print(f"  ❌ 异常: {e}")
+            print(f"   异常: {e}")
             error_count += 1
 
         print()
 
     # 汇总报告
     print("=" * 70)
-    print("📋 集成测试汇总")
+    print(" 集成测试汇总")
     print("=" * 70)
     print(f"总测试数: {len(test_images)}")
-    print(f"  ✅ 成功: {success_count}")
-    print(f"  ❌ 失败: {error_count}")
+    print(f"   成功: {success_count}")
+    print(f"   失败: {error_count}")
     print(f"  成功率: {success_count / len(test_images) * 100:.1f}%")
 
     # 统计成功的结果
     if success_count > 0:
-        print(f"\n📊 成功案例统计:")
+        print(f"\n 成功案例统计:")
         all_num_routes = []
         all_num_holds = []
 
@@ -122,7 +122,7 @@ def test_pipeline_on_multiple_images(test_dir: str = "data/images/test", max_ima
             print(f"    - 平均: {statistics.mean(all_num_holds):.1f}")
             print(f"    - 范围: {min(all_num_holds)} - {max(all_num_holds)}")
 
-    print(f"\n✅ 集成测试完成")
+    print(f"\n 集成测试完成")
     print("=" * 70)
 
     return results
@@ -191,13 +191,13 @@ if __name__ == "__main__":
 
     # 验证输出
     print("\n" + "=" * 70)
-    print("🔍 输出验证")
+    print(" 输出验证")
     print("=" * 70)
 
     for r in results:
         if r['status'] == 'success':
             validation = validate_pipeline_output(r['result'])
-            status = "✅" if validation['valid'] else "❌"
+            status = "" if validation['valid'] else ""
             print(f"{status} {r['image']}")
             if not validation['valid']:
                 for issue in validation['issues']:

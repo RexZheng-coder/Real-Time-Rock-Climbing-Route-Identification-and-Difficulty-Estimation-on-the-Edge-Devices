@@ -1,0 +1,13 @@
+train: ../train/images
+val: ../valid/images
+test: ../test/images
+
+nc: 5
+names: ['Crimp', 'Jug', 'Pinch', 'Pocket', 'Sloper']
+
+roboflow:
+  workspace: shane-robertson-9azgn
+  project: climbingholddetection
+  version: 16
+  license: CC BY 4.0
+  url: https://universe.roboflow.com/shane-robertson-9azgn/climbingholddetection/dataset/16

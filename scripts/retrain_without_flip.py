@@ -28,11 +28,11 @@ def train_yolov8s_no_flip():
     """
 
     print("\n" + "="*70)
-    print("🚀 RCRI YOLOv8s 重新训练 (无水平翻转)")
+    print(" RCRI YOLOv8s 重新训练 (无水平翻转)")
     print("="*70)
 
     # 加载预训练模型
-    print("\n📦 加载预训练 YOLOv8s 模型...")
+    print("\n 加载预训练 YOLOv8s 模型...")
     model = YOLO('yolov8s.pt')
 
     # 训练参数
@@ -41,7 +41,7 @@ def train_yolov8s_no_flip():
         'data': 'config/data.yaml',
 
         # 模型参数
-        'imgsz': 416,              # ✅ 关键：必须是 416
+        'imgsz': 416,              #  关键：必须是 416
         'batch': 32,               # GCP T4 可以支持
         'epochs': 50,              # 50 轮训练
         'patience': 10,            # 早停
@@ -63,8 +63,8 @@ def train_yolov8s_no_flip():
         'degrees': 15,             # 旋转 ±15°
         'translate': 0.1,          # 平移 10%
         'scale': 0.5,              # 缩放 50-150%
-        'flipud': 0.0,             # ❌ 禁用竖直翻转
-        'fliplr': 0.0,             # ❌ 禁用水平翻转 (关键！)
+        'flipud': 0.0,             #  禁用竖直翻转
+        'fliplr': 0.0,             #  禁用水平翻转 (关键！)
         'mosaic': 1.0,             # Mosaic 增强
         'mixup': 0.0,              # Mixup 增强
         'copy_paste': 0.0,         # Copy-paste 增强
@@ -86,24 +86,24 @@ def train_yolov8s_no_flip():
         'close_mosaic': 10,
     }
 
-    print("\n⚙️  关键参数:")
+    print("\n  关键参数:")
     print(f"   - imgsz: {train_params['imgsz']} (必须与推理一致)")
     print(f"   - batch: {train_params['batch']}")
     print(f"   - epochs: {train_params['epochs']}")
     print(f"   - 旋转: ±{train_params['degrees']}°")
-    print(f"   - 水平翻转: {'❌ 禁用' if train_params['fliplr'] == 0.0 else '✅ 启用'}")
-    print(f"   - 竖直翻转: {'❌ 禁用' if train_params['flipud'] == 0.0 else '✅ 启用'}")
+    print(f"   - 水平翻转: {' 禁用' if train_params['fliplr'] == 0.0 else ' 启用'}")
+    print(f"   - 竖直翻转: {' 禁用' if train_params['flipud'] == 0.0 else ' 启用'}")
 
-    print("\n⏳ 开始训练...")
+    print("\n 开始训练...")
     print("   预计耗时: ~25-30 分钟 (T4 GPU)")
 
     # 开始训练
     results = model.train(**train_params)
 
     print("\n" + "="*70)
-    print("✅ 训练完成！")
+    print(" 训练完成！")
     print("="*70)
-    print(f"\n📊 训练结果:")
+    print(f"\n 训练结果:")
     print(f"   - 最优模型: {results.save_dir}/weights/best.pt")
     print(f"   - 最后模型: {results.save_dir}/weights/last.pt")
     print(f"   - 日志目录: {results.save_dir}")
@@ -125,7 +125,7 @@ def export_onnx(model_path):
     Args:
         model_path: best.pt 模型路径
     """
-    print("\n📦 导出 ONNX 模型...")
+    print("\n 导出 ONNX 模型...")
 
     model = YOLO(model_path)
     onnx_path = model.export(
@@ -135,7 +135,7 @@ def export_onnx(model_path):
         simplify=True
     )
 
-    print(f"✅ ONNX 导出完成: {onnx_path}")
+    print(f" ONNX 导出完成: {onnx_path}")
     return onnx_path
 
 

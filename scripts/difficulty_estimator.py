@@ -350,35 +350,35 @@ class DifficultyEstimator:
 
         hold_count = features.get('hold_count', 0)
         if hold_count > 7:
-            explanations.append("⚠️ very few holds (very hard)")
+            explanations.append(" very few holds (very hard)")
         elif hold_count > 4:
             explanations.append("few holds (harder)")
         elif hold_count < 1:
-            explanations.append("✅ many holds (easier)")
+            explanations.append(" many holds (easier)")
 
         spacing = features.get('vertical_spacing', 5)
         if spacing > 7:
-            explanations.append("⚠️ large vertical spacing (needs long reaches)")
+            explanations.append(" large vertical spacing (needs long reaches)")
         elif spacing < 2:
-            explanations.append("✅ small spacing (shorter reaches)")
+            explanations.append(" small spacing (shorter reaches)")
 
         linearity = features.get('vertical_linearity', 5)
         if linearity > 7:
-            explanations.append("⚠️ poor vertical alignment (complex route)")
+            explanations.append(" poor vertical alignment (complex route)")
         elif linearity < 2:
-            explanations.append("✅ straight vertical line (direct climbing)")
+            explanations.append(" straight vertical line (direct climbing)")
 
         density = features.get('hold_density', 3)
         if density > 7:
-            explanations.append("⚠️ crowded holds (requires precision)")
+            explanations.append(" crowded holds (requires precision)")
         elif density < 2:
-            explanations.append("✅ sparse holds (more comfortable)")
+            explanations.append(" sparse holds (more comfortable)")
 
         type_diff = features.get('type_difficulty', 4)
         if type_diff > 6:
-            explanations.append("⚠️ hard holds (sloper/pinch dominant)")
+            explanations.append(" hard holds (sloper/pinch dominant)")
         elif type_diff < 3:
-            explanations.append("✅ easy holds (crimp/jug dominant)")
+            explanations.append(" easy holds (crimp/jug dominant)")
 
         return explanations
 
@@ -399,12 +399,12 @@ if __name__ == "__main__":
 
     difficulty, features = estimator.estimate_from_detections(mock_detections, image_shape)
 
-    print(f"📊 difficulty estimate: {difficulty:.1f}/10.0")
-    print(f"\n📋 feature breakdown:")
+    print(f" difficulty estimate: {difficulty:.1f}/10.0")
+    print(f"\n feature breakdown:")
     for feature, value in features.items():
         print(f"  {feature:20s}: {value:5.2f}")
 
-    print(f"\n💡 interpretation:")
+    print(f"\n interpretation:")
     explanations = estimator.get_feature_explanation(features)
     for exp in explanations:
         print(f"  {exp}")

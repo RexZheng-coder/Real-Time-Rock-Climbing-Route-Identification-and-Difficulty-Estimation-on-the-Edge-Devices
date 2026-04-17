@@ -245,7 +245,7 @@ def test_color_recognizer():
     recognizer = ColorRecognizer("config/colors.yaml")
     results = recognizer.recognize(img, detections)
 
-    print("✅ 颜色识别测试:")
+    print(" 颜色识别测试:")
     for i, result in enumerate(results):
         print(f"  {i+1}. {result.class_name}: {result.color} (conf: {result.color_confidence:.2f})")
 

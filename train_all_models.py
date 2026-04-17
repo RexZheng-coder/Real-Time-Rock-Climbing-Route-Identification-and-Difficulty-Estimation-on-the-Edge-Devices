@@ -14,11 +14,11 @@ import torch
 def train_model(model_name, epochs, batch_size, output_dir):
     """训练单个模型"""
     print("\n" + "=" * 70)
-    print(f"🚀 开始训练 {model_name.upper()}")
+    print(f" 开始训练 {model_name.upper()}")
     print("=" * 70)
 
     # 加载预训练模型
-    print(f"\n📦 加载 {model_name} 预训练模型...")
+    print(f"\n 加载 {model_name} 预训练模型...")
     model = YOLO(f'{model_name}.pt')
 
     # 自动检测设备：GPU 优先，无 GPU 使用 CPU
@@ -40,37 +40,37 @@ def train_model(model_name, epochs, batch_size, output_dir):
         'mosaic': 1.0,    # 最大混合增强
     }
 
-    print(f"\n⚙️  训练参数:")
+    print(f"\n  训练参数:")
     for k, v in train_params.items():
         print(f"   {k}: {v}")
 
     device_type = "GPU (CUDA)" if device != 'cpu' else "CPU"
-    print(f"   💻 使用设备: {device_type}")
+    print(f"    使用设备: {device_type}")
 
     # 开始训练
-    print(f"\n⏳ 训练进行中（可能需要数小时）...")
+    print(f"\n 训练进行中（可能需要数小时）...")
     print("-" * 70)
 
     try:
         results = model.train(**train_params)
 
         print("-" * 70)
-        print(f"\n✅ {model_name.upper()} 训练完成！")
+        print(f"\n {model_name.upper()} 训练完成！")
 
         # 获取最优模型路径
         best_pt = Path(results.save_dir) / "weights" / "best.pt"
-        print(f"   📁 最优模型: {best_pt}")
+        print(f"    最优模型: {best_pt}")
 
         # 导出为 ONNX
-        print(f"\n📤 导出为 ONNX 格式...")
+        print(f"\n 导出为 ONNX 格式...")
         model = YOLO(str(best_pt))
         onnx_path = model.export(format='onnx', imgsz=416)
-        print(f"   ✅ ONNX 导出完成: {onnx_path}")
+        print(f"    ONNX 导出完成: {onnx_path}")
 
         return True, results, str(best_pt)
 
     except Exception as e:
-        print(f"\n❌ {model_name.upper()} 训练失败: {e}")
+        print(f"\n {model_name.upper()} 训练失败: {e}")
         return False, None, None
 
 
@@ -102,15 +102,15 @@ def save_training_info(model_name, results, pt_path, onnx_path):
         with open(info_file, 'w') as f:
             json.dump(info, f, indent=2)
 
-        print(f"✅ 更新了 {info_file}")
+        print(f" 更新了 {info_file}")
 
 
 def main():
     """主函数"""
     print("""
-╔════════════════════════════════════════════════════════════════════════╗
-║               RCRI 多模型自动训练脚本                                   ║
-╚════════════════════════════════════════════════════════════════════════╝
+
+               RCRI 多模型自动训练脚本
+
     """)
 
     # 训练配置
@@ -126,20 +126,20 @@ def main():
         success, results, pt_path = train_model(model_name, epochs, batch_size, output_dir)
 
         if success:
-            results_summary[model_name] = "✅ 成功"
+            results_summary[model_name] = " 成功"
             save_training_info(model_name, results, pt_path, None)
         else:
-            results_summary[model_name] = "❌ 失败"
+            results_summary[model_name] = " 失败"
 
     # 总结
     print("\n" + "=" * 70)
-    print("📊 训练总结")
+    print(" 训练总结")
     print("=" * 70)
 
     for model_name, status in results_summary.items():
         print(f"  {model_name}: {status}")
 
-    print("\n🎯 下一步:")
+    print("\n 下一步:")
     print("   1. 将训练好的模型复制到 weights/models/*/best.onnx")
     print("   2. 启动 Streamlit 应用")
     print("   3. 测试三个模型的推理效果")
