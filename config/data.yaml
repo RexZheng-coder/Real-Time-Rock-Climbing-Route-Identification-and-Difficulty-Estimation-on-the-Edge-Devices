@@ -1,0 +1,30 @@
+# RCRI 数据集配置 - 数据集2（攀岩把手类型分类）
+# 用途: YOLOv8 目标检测 + 把手类型分类
+# 数据来源: Climbing Hold Detection Dataset (v16)
+
+# YOLOv8 标准目录结构
+path: /Users/jyj/Desktop/RCRI_PROJECT/data
+train: images/train
+val: images/val
+test: images/test
+
+# 5个攀岩把手类型
+nc: 5
+names:
+  0: 'Crimp'      # 卡点 - 需要力量，通常难度高
+  1: 'Jug'        # 大把手 - 容易握住，通常难度低
+  2: 'Pinch'      # 夹点 - 需要握力，中等难度
+  3: 'Pocket'     # 孔点 - 需要手指力量，中等难度
+  4: 'Sloper'     # 斜面 - 需要握力，难度中等
+
+# 训练配置（重要参数）
+# imgsz = 416: 所有阶段保持一致（训练、导出、推理）！
+# batch = 32: GCP可以用大batch，Jetson用小batch
+# epochs = 50: 足够收敛
+# patience = 10: 早停耐心值
+
+# 数据统计
+# 训练集: 909 张
+# 验证集:  88 张
+# 测试集:  43 张
+# 总计:   1040 张

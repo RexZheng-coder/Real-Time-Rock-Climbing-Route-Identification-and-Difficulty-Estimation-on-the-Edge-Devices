@@ -1,0 +1,110 @@
+# 爬行把手颜色识别配置
+# HSV 颜色空间范围定义
+# H (Hue): 0-180 (OpenCV)
+# S (Saturation): 0-255
+# V (Value): 0-255
+
+colors:
+  # 红色 (包括深红/暗红)
+  red:
+    h_ranges: [[0, 10], [170, 180]]  # 红色在两端
+    s_min: 100
+    v_min: 80
+    priority: 1
+
+  # 蓝色 (包括深蓝/靛蓝)
+  blue:
+    h_ranges: [[100, 130]]
+    s_min: 100
+    v_min: 80
+    priority: 1
+
+  # 绿色 (包括浅绿/深绿)
+  green:
+    h_ranges: [[35, 90]]
+    s_min: 100
+    v_min: 80
+    priority: 1
+
+  # 黄色 (包括橙黄)
+  yellow:
+    h_ranges: [[15, 35]]
+    s_min: 100
+    v_min: 80
+    priority: 1
+
+  # 紫色/洋红 (Magenta/Purple)
+  purple:
+    h_ranges: [[130, 170]]
+    s_min: 100
+    v_min: 80
+    priority: 2
+
+  # 橙色 (Orange)
+  orange:
+    h_ranges: [[10, 25]]
+    s_min: 100
+    v_min: 80
+    priority: 2
+
+  # 青色 (Cyan)
+  cyan:
+    h_ranges: [[85, 105]]
+    s_min: 100
+    v_min: 80
+    priority: 2
+
+  # 黑色 (几乎不饱和)
+  black:
+    h_ranges: [[0, 180]]
+    s_max: 50
+    v_max: 80
+    priority: 3
+
+  # 白色/灰色 (低饱和 + 高亮度) - 背景
+  white:
+    h_ranges: [[0, 180]]
+    s_max: 50
+    v_min: 150
+    priority: 3
+
+# 颜色识别参数
+recognition_params:
+  # 在 bbox 内采样的像素百分比 (0-1)
+  # 1.0 = 使用所有像素, 0.5 = 随机采样50%
+  sample_rate: 0.8
+
+  # 颜色直方图: 需要超过多少百分比的像素属于该颜色才算识别成功
+  color_confidence_threshold: 0.3
+
+  # 是否忽略背景颜色 (白色/灰色)
+  ignore_background: true
+
+  # 图像预处理
+  preprocessing:
+    # 是否进行高斯模糊以去噪
+    blur: true
+    blur_kernel: 5
+
+    # 是否进行直方图均衡化以改善光照
+    equalize_hist: false
+
+# 颜色到标准名的映射 (用于输出)
+color_names:
+  red: "red"
+  blue: "blue"
+  green: "green"
+  yellow: "yellow"
+  purple: "purple"
+  orange: "orange"
+  cyan: "cyan"
+  black: "black"
+  white: "white"
+  unknown: "unknown"
+
+# 相似颜色距离阈值 (用于颜色聚类)
+# 如果两个颜色在HSV空间内的距离小于此阈值，认为是同一颜色
+color_clustering:
+  h_distance: 20
+  s_distance: 50
+  v_distance: 50
