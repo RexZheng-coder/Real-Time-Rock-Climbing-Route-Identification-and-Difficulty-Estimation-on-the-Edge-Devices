@@ -1,0 +1,7 @@
+path: /Users/jyj/Desktop/RCRI_PROJECT/data
+train: images/train
+val: images/val
+test: images/test
+
+nc: 6
+names: ['Crimp', 'Jug', 'Pinch', 'Pocket', 'Sloper', 'Unknown']
