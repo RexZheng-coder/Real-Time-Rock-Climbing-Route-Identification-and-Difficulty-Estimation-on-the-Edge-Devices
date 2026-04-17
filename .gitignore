@@ -36,9 +36,12 @@ env/
 data/images/
 data/labels/
 weights/*.pt
-weights/*.onnx
+weights/best.onnx
 runs/
 *.log
+
+# ONNX models are tracked (not ignored)
+!weights/models/*/best.onnx
 
 # Jupyter
 .ipynb_checkpoints/
