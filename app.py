@@ -34,17 +34,15 @@ st.sidebar.header("Configuration")
 model_choice = st.sidebar.selectbox(
     "Model",
     options=[
-        "Fast (YOLOv8n)",
-        "Balanced (YOLOv8s)",
-        "Accurate (YOLOv8m)",
+        "PyTorch (Recommended)",
+        "ONNX (Experimental)",
     ],
-    help="Fast: Jetson real-time | Balanced: General purpose | Accurate: Offline analysis"
+    help="PyTorch: Accurate detections | ONNX: For Jetson TensorRT export"
 )
 
 model_paths = {
-    "Fast (YOLOv8n)": "weights/models/yolov8n_fast/best.onnx",
-    "Balanced (YOLOv8s)": "weights/models/yolov8s_balanced/best.onnx",
-    "Accurate (YOLOv8m)": "weights/models/yolov8m_accurate/best.onnx",
+    "PyTorch (Recommended)": "weights/best.pt",
+    "ONNX (Experimental)": "weights/best.onnx",
 }
 
 model_path = model_paths[model_choice]
