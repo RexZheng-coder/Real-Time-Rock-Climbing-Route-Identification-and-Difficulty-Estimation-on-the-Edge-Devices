@@ -1,7 +1,10 @@
 """
-把手检测模块 - 使用 ONNX 格式的 YOLOv8 模型检测爬行把手
+把手检测模块 - 支持 PyTorch 和 ONNX 格式的 YOLOv8 模型检测爬行把手
 
-仅支持 ONNX 模型（.onnx 格式）
+支持格式:
+  - .pt: PyTorch 格式 (推荐，性能更好)
+  - .onnx: ONNX 格式 (用于 Jetson TensorRT 转换)
+
 输入: 图像路径
 输出: 把手检测结果列表 (Detection 对象)
 """
@@ -12,25 +15,40 @@ from color_recognizer import Detection
 
 
 class HoldDetector:
-    """使用 ONNX 模型检测爬行把手"""
+    """使用 YOLOv8 模型检测爬行把手"""
 
-    def __init__(self, model_path: str = "weights/best.onnx", conf_threshold: float = 0.05):
+    def __init__(self, model_path: str = "weights/best.pt", conf_threshold: float = 0.05):
         """
         初始化把手检测器
 
         Args:
-            model_path: ONNX 模型路径 (.onnx)
+            model_path: 模型路径 (.pt 或 .onnx)
             conf_threshold: 置信度阈值 (默认 0.05)
         """
         self.model_path = model_path
         self.conf_threshold = conf_threshold
+        self.model_type = None
 
-        # 检查文件扩展名
-        if not model_path.endswith('.onnx'):
-            raise ValueError(f"仅支持 ONNX 模型，请提供 .onnx 文件。得到: {model_path}")
+        # 检查文件扩展名并初始化相应的推理引擎
+        if model_path.endswith('.pt'):
+            self.model_type = 'pytorch'
+            self._init_pytorch()
+        elif model_path.endswith('.onnx'):
+            self.model_type = 'onnx'
+            self._init_onnx()
+        else:
+            raise ValueError(f"不支持的模型格式: {model_path}（支持 .pt 或 .onnx）")
 
-        # 初始化 ONNX 推理
-        self._init_onnx()
+    def _init_pytorch(self):
+        """初始化 PyTorch 推理引擎"""
+        try:
+            from ultralytics import YOLO
+            self.model = YOLO(self.model_path)
+            print(f" PyTorch 模型加载成功: {self.model_path}")
+        except ImportError:
+            raise ImportError("ultralytics 未安装\n安装命令: pip install ultralytics")
+        except Exception as e:
+            raise RuntimeError(f"无法加载 PyTorch 模型: {e}\n文件: {self.model_path}")
 
     def _init_onnx(self):
         """初始化 ONNX 推理引擎"""
@@ -41,10 +59,7 @@ class HoldDetector:
             self.output_names = [o.name for o in self.session.get_outputs()]
             print(f" ONNX 模型加载成功: {self.model_path}")
         except ImportError:
-            raise ImportError(
-                "onnxruntime 未安装\n"
-                "安装命令: pip install onnxruntime"
-            )
+            raise ImportError("onnxruntime 未安装\n安装命令: pip install onnxruntime")
         except Exception as e:
             raise RuntimeError(f"无法加载 ONNX 模型: {e}\n文件: {self.model_path}")
 
@@ -59,13 +74,43 @@ class HoldDetector:
         Returns:
             Detection 对象列表
         """
+        conf_threshold = conf if conf is not None else self.conf_threshold
+
+        if self.model_type == 'pytorch':
+            return self._detect_pytorch(image_path, conf_threshold)
+        else:
+            return self._detect_onnx(image_path, conf_threshold)
+
+    def _detect_pytorch(self, image_path: str, conf_threshold: float) -> List[Detection]:
+        """使用 PyTorch 模型进行检测"""
+        results = self.model(image_path, conf=conf_threshold, imgsz=416, verbose=False)
+        result = results[0]
+
+        detections = []
+        class_names = ['Crimp', 'Jug', 'Pinch', 'Pocket', 'Sloper']
+
+        for box in result.boxes:
+            x1, y1, x2, y2 = box.xyxy[0].cpu().numpy().astype(int)
+            conf = float(box.conf)
+            cls_id = int(box.cls)
+
+            det = Detection(
+                class_id=cls_id,
+                class_name=class_names[cls_id] if cls_id < len(class_names) else f"Class_{cls_id}",
+                confidence=conf,
+                bbox=[int(x1), int(y1), int(x2), int(y2)]
+            )
+            detections.append(det)
+
+        return detections
+
+    def _detect_onnx(self, image_path: str, conf_threshold: float) -> List[Detection]:
+        """使用 ONNX 模型进行检测"""
         import cv2
         import numpy as np
         from onnx_postprocess_fixed import onnx_postprocess_fixed
 
-        conf_threshold = conf if conf is not None else self.conf_threshold
-
-        # 读取图像（任意尺寸）
+        # 读取图像
         image = cv2.imread(image_path)
         if image is None:
             raise FileNotFoundError(f"Cannot read image: {image_path}")

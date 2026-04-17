@@ -30,9 +30,9 @@ def test_detection(image_path, conf_threshold=0.05):
     h, w = image.shape[:2]
     print(f" 图像尺寸: {w}×{h}")
 
-    # 加载检测器
-    print(f" 加载ONNX检测器 (conf_threshold={conf_threshold})")
-    detector = HoldDetector("weights/best.onnx", conf_threshold=conf_threshold)
+    # 加载检测器 (使用 PyTorch 模型)
+    print(f" 加载检测器 (conf_threshold={conf_threshold})")
+    detector = HoldDetector("weights/best.pt", conf_threshold=conf_threshold)
 
     # 运行检测
     try:
