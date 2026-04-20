@@ -16,13 +16,25 @@ from typing import List, Dict, Tuple, Optional
 class Detection:
     """把手检测结果数据类"""
     def __init__(self, class_id: int, class_name: str, confidence: float,
-                 bbox: List[int], color: str = None, color_confidence: float = 0.0):
+                 bbox: List[int], color: str = None, color_confidence: float = 0.0,
+                 color_scores: Dict[str, float] = None):
         self.class_id = class_id
         self.class_name = class_name
         self.confidence = confidence
         self.bbox = bbox  # [x1, y1, x2, y2]
         self.color = color
         self.color_confidence = color_confidence
+        self.color_scores = color_scores or {}
+
+    @property
+    def center(self):
+        x1, y1, x2, y2 = self.bbox
+        return [(x1 + x2) // 2, (y1 + y2) // 2]
+
+    @property
+    def area(self):
+        x1, y1, x2, y2 = self.bbox
+        return max(0, x2 - x1) * max(0, y2 - y1)
 
     def to_dict(self):
         return {
@@ -30,8 +42,11 @@ class Detection:
             'class_name': self.class_name,
             'confidence': float(self.confidence),
             'bbox': list(self.bbox),
+            'center': self.center,
+            'area': int(self.area),
             'color': self.color,
             'color_confidence': float(self.color_confidence),
+            'color_scores': {k: float(v) for k, v in self.color_scores.items()},
         }
 
 
@@ -76,6 +91,7 @@ class ColorRecognizer:
         """
         # 转换到 HSV
         hsv_image = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
+        img_h, img_w = hsv_image.shape[:2]
 
         results = []
         for det in detections:
@@ -92,12 +108,17 @@ class ColorRecognizer:
                 class_name = det.class_name
                 confidence = det.confidence
 
-            # 提取 bbox 区域
+            # 提取 bbox 区域，并限制在图像范围内
             x1, y1, x2, y2 = bbox
+            x1 = max(0, min(int(x1), img_w - 1))
+            y1 = max(0, min(int(y1), img_h - 1))
+            x2 = max(x1 + 1, min(int(x2), img_w))
+            y2 = max(y1 + 1, min(int(y2), img_h))
+            bbox = [x1, y1, x2, y2]
             bbox_region = hsv_image[y1:y2, x1:x2]
 
             # 识别颜色
-            color_name, color_conf = self._detect_color(bbox_region)
+            color_name, color_conf, color_scores = self._detect_color(bbox_region)
 
             # 创建结果
             result = Detection(
@@ -106,13 +127,14 @@ class ColorRecognizer:
                 confidence=confidence,
                 bbox=bbox,
                 color=color_name,
-                color_confidence=color_conf
+                color_confidence=color_conf,
+                color_scores=color_scores,
             )
             results.append(result)
 
         return results
 
-    def _detect_color(self, hsv_region: np.ndarray) -> Tuple[str, float]:
+    def _detect_color(self, hsv_region: np.ndarray) -> Tuple[str, float, Dict[str, float]]:
         """
         检测 HSV 区域内的主色
 
@@ -120,28 +142,35 @@ class ColorRecognizer:
             hsv_region: HSV 颜色空间的图像区域
 
         Returns:
-            (颜色名, 置信度)
+            (颜色名, 置信度, 所有颜色分数)
         """
         if hsv_region.size == 0:
-            return "unknown", 0.0
+            return "unknown", 0.0, {}
 
         # 预处理
         if self.params['preprocessing']['blur']:
             kernel = self.params['preprocessing']['blur_kernel']
             hsv_region = cv2.GaussianBlur(hsv_region, (kernel, kernel), 0)
 
+        hsv_region, region_mask = self._focus_region(hsv_region)
+        valid_mask = self._foreground_mask(hsv_region, region_mask)
+
+        if not np.any(valid_mask):
+            return "unknown", 0.0, {}
+
         # 采样像素
         sample_rate = self.params['sample_rate']
-        if sample_rate < 1.0:
+        if 0 < sample_rate < 1.0:
             h, w = hsv_region.shape[:2]
-            mask = np.random.rand(h, w) < sample_rate
-            h_values = hsv_region[mask, 0]
-            s_values = hsv_region[mask, 1]
-            v_values = hsv_region[mask, 2]
-        else:
-            h_values = hsv_region[:, :, 0].flatten()
-            s_values = hsv_region[:, :, 1].flatten()
-            v_values = hsv_region[:, :, 2].flatten()
+            sample_mask = np.random.default_rng(0).random((h, w)) < sample_rate
+            valid_mask = valid_mask & sample_mask
+
+        h_values = hsv_region[valid_mask, 0]
+        s_values = hsv_region[valid_mask, 1]
+        v_values = hsv_region[valid_mask, 2]
+
+        if h_values.size == 0:
+            return "unknown", 0.0, {}
 
         # 对每个定义的颜色进行匹配
         scores = {}
@@ -157,12 +186,63 @@ class ColorRecognizer:
 
         # 找最高分的颜色
         if not scores or max(scores.values()) < self.params['color_confidence_threshold']:
-            return "unknown", 0.0
+            return "unknown", 0.0, scores
 
         best_color = max(scores, key=scores.get)
         best_score = scores[best_color]
 
-        return best_color, float(best_score)
+        return best_color, float(best_score), scores
+
+    def _focus_region(self, hsv_region: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+        """
+        只关注 bbox 中心区域，并用椭圆 mask 减少边缘墙面背景影响。
+        """
+        h, w = hsv_region.shape[:2]
+        crop_ratio = float(self.params.get('center_crop_ratio', 1.0))
+        crop_ratio = min(1.0, max(0.2, crop_ratio))
+
+        if crop_ratio < 1.0:
+            crop_w = max(1, int(w * crop_ratio))
+            crop_h = max(1, int(h * crop_ratio))
+            x1 = max(0, (w - crop_w) // 2)
+            y1 = max(0, (h - crop_h) // 2)
+            hsv_region = hsv_region[y1:y1 + crop_h, x1:x1 + crop_w]
+            h, w = hsv_region.shape[:2]
+
+        mask = np.ones((h, w), dtype=bool)
+        if self.params.get('use_ellipse_mask', True) and h > 2 and w > 2:
+            ellipse = np.zeros((h, w), dtype=np.uint8)
+            center = (w // 2, h // 2)
+            axes = (max(1, int(w * 0.45)), max(1, int(h * 0.45)))
+            cv2.ellipse(ellipse, center, axes, 0, 0, 360, 255, -1)
+            mask = ellipse.astype(bool)
+
+        return hsv_region, mask
+
+    def _foreground_mask(self, hsv_region: np.ndarray, region_mask: np.ndarray) -> np.ndarray:
+        """
+        过滤墙面、阴影和过曝区域，留下更可能属于把手主体的像素。
+        """
+        s_values = hsv_region[:, :, 1]
+        v_values = hsv_region[:, :, 2]
+
+        min_saturation = int(self.params.get('min_saturation', 45))
+        min_value = int(self.params.get('min_value', 40))
+        max_value = int(self.params.get('max_value', 245))
+
+        mask = (
+            region_mask &
+            (s_values >= min_saturation) &
+            (v_values >= min_value) &
+            (v_values <= max_value)
+        )
+
+        min_valid_ratio = float(self.params.get('min_valid_pixel_ratio', 0.03))
+        if np.mean(mask.astype(float)) < min_valid_ratio:
+            # 如果过滤太狠，保留中心区域里非极暗像素，避免整块把手被误丢。
+            mask = region_mask & (v_values >= min_value)
+
+        return mask
 
     @staticmethod
     def _match_color(h_values: np.ndarray, s_values: np.ndarray, v_values: np.ndarray,
