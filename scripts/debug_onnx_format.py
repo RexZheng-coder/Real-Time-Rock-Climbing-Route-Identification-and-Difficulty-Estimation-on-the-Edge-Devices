@@ -18,7 +18,7 @@ except ImportError:
     sys.exit(1)
 
 
-def debug_onnx_output(model_path='weights/best.onnx',
+def debug_onnx_output(model_path='weights/yolov8s_final/best.onnx',
                       image_path='test_images/20231009_132947_jpg.rf.3efbc254f393279eb709d352589d53a8.jpg'):
     """
     调试 ONNX 模型输出
@@ -139,7 +139,7 @@ if __name__ == "__main__":
     import argparse
 
     parser = argparse.ArgumentParser(description='调试 ONNX 模型输出')
-    parser.add_argument('--model', type=str, default='weights/best.onnx',
+    parser.add_argument('--model', type=str, default='weights/yolov8s_final/best.onnx',
                         help='ONNX 模型路径')
     parser.add_argument('--image', type=str,
                         default='test_images/20231009_132947_jpg.rf.3efbc254f393279eb709d352589d53a8.jpg',

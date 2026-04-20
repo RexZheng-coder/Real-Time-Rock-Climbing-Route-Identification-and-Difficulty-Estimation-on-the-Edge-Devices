@@ -3,7 +3,7 @@
 # 数据来源: Climbing Hold Detection Dataset (v16)
 
 # YOLOv8 标准目录结构
-path: /Users/jyj/Desktop/RCRI_PROJECT/data
+path: data
 train: images/train
 val: images/val
 test: images/test

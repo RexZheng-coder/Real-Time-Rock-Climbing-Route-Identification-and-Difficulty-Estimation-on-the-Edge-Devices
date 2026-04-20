@@ -7,7 +7,7 @@ Usage:
 
 Example:
     python3 analyze_route.py climbing_photo.jpg
-    python3 analyze_route.py climbing_photo.jpg models/best.onnx 0.4
+    python3 analyze_route.py climbing_photo.jpg weights/yolov8s_final/best.onnx 0.4
 """
 
 import sys
@@ -29,8 +29,8 @@ def parse_arguments():
     parser.add_argument(
         "--model",
         type=str,
-        default="models/best.onnx",
-        help="Path to ONNX model (default: models/best.onnx)"
+        default="weights/yolov8s_final/best.onnx",
+        help="Path to ONNX model (default: weights/yolov8s_final/best.onnx)"
     )
     parser.add_argument(
         "--conf",

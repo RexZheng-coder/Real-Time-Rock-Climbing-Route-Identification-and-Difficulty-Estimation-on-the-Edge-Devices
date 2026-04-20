@@ -98,7 +98,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="导出 ONNX 模型")
     parser.add_argument(
         "--weights",
-        default="weights/best.pt",
+        default="weights/yolov8s_final/best.pt",
         help="权重文件路径"
     )
     parser.add_argument(

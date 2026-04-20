@@ -1,4 +1,4 @@
-path: /Users/jyj/Desktop/RCRI_PROJECT/data
+path: data
 train: images/train
 val: images/val
 test: images/test

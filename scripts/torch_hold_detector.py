@@ -18,7 +18,7 @@ from color_recognizer import Detection
 class TorchHoldDetector:
     """使用 PyTorch 直接加载模型的检测器"""
 
-    def __init__(self, model_path: str = "weights/best.pt", conf_threshold: float = 0.3):
+    def __init__(self, model_path: str = "weights/yolov8s_final/best.pt", conf_threshold: float = 0.3):
         """
         初始化检测器
 
@@ -160,7 +160,7 @@ class TorchHoldDetector:
 
 
 if __name__ == "__main__":
-    detector = TorchHoldDetector("weights/best.pt")
+    detector = TorchHoldDetector("weights/yolov8s_final/best.pt")
 
     # 测试
     test_image = "test_images/20231009_132947_jpg.rf.3efbc254f393279eb709d352589d53a8.jpg"

@@ -32,7 +32,7 @@ def test_detection(image_path, conf_threshold=0.05):
 
     # 加载检测器 (使用 PyTorch 模型)
     print(f" 加载检测器 (conf_threshold={conf_threshold})")
-    detector = HoldDetector("weights/best.pt", conf_threshold=conf_threshold)
+    detector = HoldDetector("weights/yolov8s_final/best.pt", conf_threshold=conf_threshold)
 
     # 运行检测
     try:

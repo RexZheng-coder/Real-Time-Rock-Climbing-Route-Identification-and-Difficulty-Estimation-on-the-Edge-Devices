@@ -25,7 +25,7 @@ class RouteDifficultyPipeline:
     完整的爬行路线分析管道
     """
 
-    def __init__(self, model_path: str = "weights/best.pt",
+    def __init__(self, model_path: str = "weights/yolov8s_final/best.pt",
                  colors_config: str = "config/colors.yaml",
                  conf_threshold: float = 0.3):
         """

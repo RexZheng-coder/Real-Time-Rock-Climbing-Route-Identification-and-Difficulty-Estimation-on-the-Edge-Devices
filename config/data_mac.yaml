@@ -1,5 +1,5 @@
 # RCRI 数据集配置 - Mac 本地版本
-path: /Users/jyj/Desktop/RCRI_PROJECT/data
+path: data
 train: images/train
 val: images/val
 test: images/test

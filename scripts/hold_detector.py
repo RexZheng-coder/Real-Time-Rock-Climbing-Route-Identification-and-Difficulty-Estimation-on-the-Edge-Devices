@@ -17,7 +17,7 @@ from color_recognizer import Detection
 class HoldDetector:
     """使用 YOLOv8 模型检测爬行把手"""
 
-    def __init__(self, model_path: str = "weights/best.pt", conf_threshold: float = 0.05):
+    def __init__(self, model_path: str = "weights/yolov8s_final/best.pt", conf_threshold: float = 0.05):
         """
         初始化把手检测器
 
@@ -146,7 +146,7 @@ def test_hold_detector():
     test_image = "data/images/test/20231009_133237_jpg.rf.8bae0bd7a957a5b571e3a7130f0f1ce7.jpg"
 
     # 使用 ONNX 模型
-    detector = HoldDetector("weights/best.onnx")
+    detector = HoldDetector("weights/yolov8s_final/best.onnx")
 
     if Path(test_image).exists():
         print(f"🧪 测试把手检测")

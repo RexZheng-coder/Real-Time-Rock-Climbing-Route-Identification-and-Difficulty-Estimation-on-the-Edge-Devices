@@ -32,7 +32,7 @@ def debug_detection(image_path):
 
     # 初始化检测器
     print(f"\n2. 初始化检测器...")
-    detector = HoldDetector("weights/best.onnx")
+    detector = HoldDetector("weights/yolov8s_final/best.onnx")
 
     # 预处理
     print(f"\n3. 预处理...")

@@ -1,0 +1,27 @@
+# Central model path registry for demos and scripts.
+# Keep these paths relative to the repository root.
+
+default_model: yolov8s_final
+
+models:
+  yolov8s_final:
+    description: Final YOLOv8s model used by the current project demo.
+    pt: weights/yolov8s_final/best.pt
+    onnx: weights/yolov8s_final/best.onnx
+
+  yolov8n_fast:
+    description: Smaller ONNX model for faster inference.
+    onnx: weights/models/yolov8n_fast/best.onnx
+
+  yolov8s_balanced:
+    description: Balanced ONNX model for general use.
+    onnx: weights/models/yolov8s_balanced/best.onnx
+
+  yolov8m_accurate:
+    description: Larger ONNX model for offline accuracy-focused analysis.
+    onnx: weights/models/yolov8m_accurate/best.onnx
+
+pretrained:
+  yolov8n: weights/pretrained/yolov8n.pt
+  yolov8s: weights/pretrained/yolov8s.pt
+  yolov8m: weights/pretrained/yolov8m.pt

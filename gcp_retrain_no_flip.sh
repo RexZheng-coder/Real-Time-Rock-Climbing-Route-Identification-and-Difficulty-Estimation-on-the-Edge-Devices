@@ -22,9 +22,9 @@ from ultralytics import YOLO
 
 print('🚀 开始 YOLOv8s 重新训练 (无水平翻转)')
 print('配置: config/data.yaml')
-print('模型: yolov8s.pt')
+print('模型: weights/pretrained/yolov8s.pt')
 
-model = YOLO('yolov8s.pt')
+model = YOLO('weights/pretrained/yolov8s.pt')
 
 # 关键：禁用水平翻转
 results = model.train(

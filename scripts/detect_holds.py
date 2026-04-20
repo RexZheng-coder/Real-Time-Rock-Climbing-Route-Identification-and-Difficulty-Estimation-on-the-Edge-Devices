@@ -43,7 +43,7 @@ def main():
     # 初始化检测器
     print("\n初始化检测器...")
     try:
-        detector = HoldDetector("weights/best.onnx", conf_threshold=0.3)
+        detector = HoldDetector("weights/yolov8s_final/best.onnx", conf_threshold=0.3)
     except Exception as e:
         print(f"错误: {e}")
         sys.exit(1)

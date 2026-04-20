@@ -31,7 +31,7 @@ def diagnose_onnx(image_path):
     # 加载 ONNX 模型
     try:
         import onnxruntime as ort
-        session = ort.InferenceSession("weights/best.onnx")
+        session = ort.InferenceSession("weights/yolov8s_final/best.onnx")
         input_name = session.get_inputs()[0].name
         output_names = [o.name for o in session.get_outputs()]
     except Exception as e:

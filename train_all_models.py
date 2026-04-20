@@ -19,7 +19,7 @@ def train_model(model_name, epochs, batch_size, output_dir):
 
     # Load pretrained model
     print(f"\n Loading {model_name} pretrained model...")
-    model = YOLO(f'{model_name}.pt')
+    model = YOLO(f'weights/pretrained/{model_name}.pt')
 
     # Device selection: Mac uses MPS, others use CUDA or CPU
     if torch.backends.mps.is_available():

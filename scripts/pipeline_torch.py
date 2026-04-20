@@ -24,7 +24,7 @@ from difficulty_estimator import DifficultyEstimator, GradeMapper
 class TorchRouteDifficultyPipeline:
     """使用 PyTorch 的路线分析管道"""
 
-    def __init__(self, model_path: str = "weights/best.pt",
+    def __init__(self, model_path: str = "weights/yolov8s_final/best.pt",
                  colors_config: str = "config/colors.yaml",
                  conf_threshold: float = 0.3):
         """

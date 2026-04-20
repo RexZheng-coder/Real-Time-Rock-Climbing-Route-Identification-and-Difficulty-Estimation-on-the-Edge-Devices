@@ -15,7 +15,7 @@ def train_with_mixed():
 
     # 创建数据配置
     data_yaml = """
-path: /Users/jyj/Desktop/RCRI_PROJECT/data
+path: data
 train: images/train
 val: images/val
 test: images/test
@@ -25,7 +25,7 @@ names: ['Crimp', 'Jug', 'Pinch', 'Pocket', 'Sloper', 'Unknown']
 """
 
     # 保存配置
-    config_file = Path("/Users/jyj/Desktop/RCRI_PROJECT/config/data_mixed.yaml")
+    config_file = Path("config/data_mixed.yaml")
     config_file.parent.mkdir(parents=True, exist_ok=True)
     with open(config_file, 'w') as f:
         f.write(data_yaml)
@@ -34,7 +34,7 @@ names: ['Crimp', 'Jug', 'Pinch', 'Pocket', 'Sloper', 'Unknown']
 
     # 加载预训练模型
     print("\n加载 YOLOv8n 预训练模型...")
-    model = YOLO('yolov8n.pt')
+    model = YOLO('weights/pretrained/yolov8n.pt')
 
     # 训练参数
     training_params = {

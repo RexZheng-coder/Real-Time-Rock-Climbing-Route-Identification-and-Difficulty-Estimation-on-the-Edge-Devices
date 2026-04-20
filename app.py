@@ -41,15 +41,15 @@ model_choice = st.sidebar.selectbox(
 )
 
 model_paths = {
-    "PyTorch (Recommended)": "weights/best.pt",
-    "ONNX (Experimental)": "weights/best.onnx",
+    "PyTorch (Recommended)": "weights/yolov8s_final/best.pt",
+    "ONNX (Experimental)": "weights/yolov8s_final/best.onnx",
 }
 
 model_path = model_paths[model_choice]
 
 if not Path(model_path).exists():
-    st.sidebar.warning(f"Model not found: {model_path}\nUsing default: weights/best.onnx")
-    model_path = "weights/best.onnx"
+    st.sidebar.warning(f"Model not found: {model_path}\nUsing default: weights/yolov8s_final/best.onnx")
+    model_path = "weights/yolov8s_final/best.onnx"
 
 conf_threshold = st.sidebar.slider(
     "Confidence Threshold",
@@ -75,7 +75,7 @@ def get_detector(model_path_arg, conf_threshold_val):
             detector = HoldDetector(model_path_arg, conf_threshold=conf_threshold_val)
             st.session_state.current_detector = detector
             st.session_state.detector_key = cache_key
-            st.sidebar.success("ONNX model loaded")
+            st.sidebar.success(f"{Path(model_path_arg).suffix.upper().lstrip('.')} model loaded")
             return detector
         except Exception as e:
             st.sidebar.error(f"Load failed: {str(e)[:100]}")

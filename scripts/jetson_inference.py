@@ -24,7 +24,7 @@ from difficulty_estimator import DifficultyEstimator, GradeMapper
 class JetsonInference:
     """Jetson 轻量级推理引擎"""
 
-    def __init__(self, onnx_model_path: str = "weights/best.onnx"):
+    def __init__(self, onnx_model_path: str = "weights/yolov8s_final/best.onnx"):
         """
         初始化推理引擎
 
@@ -322,7 +322,7 @@ class JetsonInference:
 def main():
     parser = argparse.ArgumentParser(description="Jetson 实时推理")
     parser.add_argument('--camera', type=int, default=0, help='摄像头 ID')
-    parser.add_argument('--model', type=str, default='weights/best.onnx', help='ONNX 模型路径')
+    parser.add_argument('--model', type=str, default='weights/yolov8s_final/best.onnx', help='ONNX 模型路径')
     parser.add_argument('--output', type=str, default='outputs/camera_output.mp4', help='输出视频路径')
 
     args = parser.parse_args()

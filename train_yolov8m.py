@@ -15,7 +15,7 @@ print(f" Starting training: {model_name.upper()}")
 print("=" * 70)
 
 print(f"\n Loading {model_name} pretrained model...")
-model = YOLO(f'{model_name}.pt')
+model = YOLO(f'weights/pretrained/{model_name}.pt')
 
 # Device selection
 if torch.backends.mps.is_available():

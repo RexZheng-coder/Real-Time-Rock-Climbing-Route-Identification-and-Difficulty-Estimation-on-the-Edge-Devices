@@ -11,11 +11,11 @@ def merge_datasets():
     """合并mixed数据集到主数据集"""
 
     # 路径定义
-    main_img = Path("/Users/jyj/Desktop/RCRI_PROJECT/data/images")
-    main_lbl = Path("/Users/jyj/Desktop/RCRI_PROJECT/data/labels")
+    main_img = Path("data/images")
+    main_lbl = Path("data/labels")
 
-    mixed_img = Path("/Users/jyj/Desktop/RCRI_PROJECT/data/images_mixed_backup")
-    mixed_lbl = Path("/Users/jyj/Desktop/RCRI_PROJECT/data/labels_mixed_backup")
+    mixed_img = Path("data/images_mixed_backup")
+    mixed_lbl = Path("data/labels_mixed_backup")
 
     # 确保目录存在
     main_img.mkdir(parents=True, exist_ok=True)

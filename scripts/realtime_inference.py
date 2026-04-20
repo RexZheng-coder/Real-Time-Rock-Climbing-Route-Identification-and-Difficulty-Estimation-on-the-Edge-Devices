@@ -24,7 +24,7 @@ from difficulty_estimator import GradeMapper
 class RealtimeInference:
     """实时推断管理器"""
 
-    def __init__(self, model_path: str = "weights/best.pt",
+    def __init__(self, model_path: str = "weights/yolov8s_final/best.pt",
                  conf_threshold: float = 0.3,
                  output_dir: str = None):
         """
@@ -419,7 +419,7 @@ def main():
     parser.add_argument('--video', type=str, help='视频文件路径')
     parser.add_argument('--image-dir', type=str, help='图像目录路径')
     parser.add_argument('--output', type=str, help='输出视频文件名')
-    parser.add_argument('--model', type=str, default='weights/best.pt', help='模型路径')
+    parser.add_argument('--model', type=str, default='weights/yolov8s_final/best.pt', help='模型路径')
     parser.add_argument('--skip-frames', type=int, default=1, help='跳过 N 帧（用于视频）')
     parser.add_argument('--output-dir', type=str, default='outputs', help='输出目录')
 

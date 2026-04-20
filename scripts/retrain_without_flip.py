@@ -33,7 +33,7 @@ def train_yolov8s_no_flip():
 
     # 加载预训练模型
     print("\n 加载预训练 YOLOv8s 模型...")
-    model = YOLO('yolov8s.pt')
+    model = YOLO('weights/pretrained/yolov8s.pt')
 
     # 训练参数
     train_params = {

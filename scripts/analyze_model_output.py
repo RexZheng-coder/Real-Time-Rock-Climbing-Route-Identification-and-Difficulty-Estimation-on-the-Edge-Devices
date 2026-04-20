@@ -29,7 +29,7 @@ def analyze(image_path):
     # 加载模型
     try:
         import onnxruntime as ort
-        session = ort.InferenceSession("weights/best.onnx")
+        session = ort.InferenceSession("weights/yolov8s_final/best.onnx")
     except Exception as e:
         print(f"加载失败: {e}")
         return

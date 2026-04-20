@@ -41,8 +41,7 @@ RUN python3 -m pip install --no-cache-dir \
 COPY scripts/ /workspace/scripts/
 COPY config/ /workspace/config/
 COPY weights/ /workspace/weights/
-COPY *.ipynb /workspace/
-COPY rcri_realtime_inference.ipynb /workspace/
+COPY notebooks/ /workspace/notebooks/
 
 # Create outputs directory
 RUN mkdir -p /workspace/outputs
