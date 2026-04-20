@@ -26,6 +26,7 @@ For the current color-recognition and route-generation focus, prioritize `color_
 | `route_difficulty.py` | Alternate route difficulty estimator |
 | `route_pipeline.py` | Alternate full route pipeline |
 | `analyze_route.py` | Command-line route analysis helper |
+| `color_route_demo.py` | Focused CLI demo for color recognition, route grouping, and annotated output |
 
 ## ONNX And Inference Utilities
 
@@ -78,3 +79,16 @@ scripts/
 ```
 
 Until then, treat `pipeline.py` as the main integration path and avoid adding new parallel pipelines unless they are clearly experimental.
+
+## Color Route Demo
+
+Use this command while tuning color thresholds:
+
+```bash
+python scripts/color_route_demo.py \
+  --image assets/sample_images/<image>.jpg \
+  --model weights/yolov8s_final/best.pt \
+  --output outputs/color_route_demo
+```
+
+The script writes an annotated image plus hold, route, and summary JSON files.

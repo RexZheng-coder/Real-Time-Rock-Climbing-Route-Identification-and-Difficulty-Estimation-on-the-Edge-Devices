@@ -34,6 +34,15 @@ Run a simple detection test:
 python test_detection.py
 ```
 
+Run the color recognition and route grouping demo:
+
+```bash
+python scripts/color_route_demo.py \
+  --image assets/sample_images/<image>.jpg \
+  --model weights/yolov8s_final/best.pt \
+  --output outputs/color_route_demo
+```
+
 ## Recommended Model
 
 The current default model artifacts are:
