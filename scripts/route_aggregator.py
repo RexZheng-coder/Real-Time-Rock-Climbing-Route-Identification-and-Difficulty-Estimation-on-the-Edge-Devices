@@ -23,11 +23,35 @@ class Route:
         if self.num_holds is None:
             self.num_holds = len(self.holds)
 
+    @staticmethod
+    def _hold_to_dict(hold):
+        hold_dict = hold.to_dict() if hasattr(hold, 'to_dict') else dict(hold)
+        if 'center' not in hold_dict:
+            x1, y1, x2, y2 = hold_dict['bbox']
+            hold_dict['center'] = [(x1 + x2) // 2, (y1 + y2) // 2]
+        return hold_dict
+
+    @staticmethod
+    def _center_y(hold):
+        hold_dict = Route._hold_to_dict(hold)
+        return hold_dict['center'][1]
+
+    @property
+    def ordered_holds(self):
+        """按攀爬方向排序：图像底部到顶部。"""
+        return sorted(self.holds, key=self._center_y, reverse=True)
+
+    @property
+    def path_points(self):
+        return [self._hold_to_dict(h)['center'] for h in self.ordered_holds]
+
     def to_dict(self):
         return {
             'color': self.color,
             'num_holds': self.num_holds,
-            'holds': [h.to_dict() if hasattr(h, 'to_dict') else h for h in self.holds],
+            'holds': [self._hold_to_dict(h) for h in self.holds],
+            'ordered_holds': [self._hold_to_dict(h) for h in self.ordered_holds],
+            'path_points': self.path_points,
         }
 
 
@@ -110,7 +134,7 @@ class RouteAggregator:
         color_route_counters = {}  # 每种颜色的路线计数
 
         for color, holds in color_groups.items():
-            # 按 y 坐标从上到下排序
+            # 按 y 坐标从上到下排序，用于空间连续性聚类
             sorted_holds = sorted(holds, key=lambda h: (h.bbox[1] + h.bbox[3]) / 2)
 
             # 贪心聚类: 相同颜色的把手按水平接近性分组
