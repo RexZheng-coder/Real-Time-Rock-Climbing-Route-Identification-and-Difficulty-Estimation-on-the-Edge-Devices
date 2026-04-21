@@ -12,6 +12,7 @@ This directory contains project documentation, planning notes, model notes, and 
 | `MODELS_QUICK_REFERENCE.md` | Quick model comparison and usage reference |
 | `MODEL_FIX_SUMMARY.md` | Notes about model fixes and training/export issues |
 | `OPTIMIZATION_GUIDE.md` | Runtime and deployment optimization notes |
+| `COLOR_RECOGNITION_NOTES.md` | Current color-recognition strategy, debug workflow, and tuning notes |
 | `REFERENCE_NOTES.md` | Reference project notes |
 | `TASK_ASSIGNMENTS.md` | Team task assignment notes |
 | `OPEN_INSTRUCTIONS.txt` | Older local documentation package opening notes |

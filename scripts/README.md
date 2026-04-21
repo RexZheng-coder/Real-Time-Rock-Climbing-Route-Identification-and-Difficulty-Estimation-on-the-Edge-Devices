@@ -92,3 +92,5 @@ python scripts/color_route_demo.py \
 ```
 
 The script writes an annotated image plus hold, route, and summary JSON files.
+It also writes `<image>_color_debug.jpg`, which labels every detected hold with
+the recognized color, confidence, and second-best color score.

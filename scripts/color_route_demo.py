@@ -28,12 +28,87 @@ from route_aggregator import RouteAggregator
 from route_visualizer import RouteVisualizer
 
 
+COLOR_PALETTE = {
+    "red": (0, 0, 255),
+    "blue": (255, 0, 0),
+    "green": (0, 255, 0),
+    "yellow": (0, 255, 255),
+    "orange": (0, 165, 255),
+    "purple": (255, 0, 255),
+    "cyan": (255, 255, 0),
+    "black": (80, 80, 80),
+    "white": (255, 255, 255),
+    "unknown": (160, 160, 160),
+}
+
+
 def _count_by_color(detections):
     counts = {}
     for det in detections:
         color = det.color or "unknown"
         counts[color] = counts.get(color, 0) + 1
     return counts
+
+
+def _top_color_scores(color_scores, limit=2):
+    if not color_scores:
+        return []
+    return sorted(color_scores.items(), key=lambda item: item[1], reverse=True)[:limit]
+
+
+def _label_color(color_name):
+    return COLOR_PALETTE.get((color_name or "unknown").lower(), COLOR_PALETTE["unknown"])
+
+
+def draw_color_debug(image, detections, color_conf_threshold):
+    """
+    Draw every detected hold with color confidence and second-best color.
+    """
+    debug = image.copy()
+
+    for idx, det in enumerate(detections, 1):
+        det_dict = det.to_dict() if hasattr(det, "to_dict") else dict(det)
+        x1, y1, x2, y2 = det_dict["bbox"]
+        color = det_dict.get("color") or "unknown"
+        color_conf = float(det_dict.get("color_confidence", 0.0))
+        color_scores = det_dict.get("color_scores", {})
+        top_scores = _top_color_scores(color_scores)
+
+        draw_color = _label_color(color)
+        if color == "unknown" or color_conf < color_conf_threshold:
+            draw_color = COLOR_PALETTE["unknown"]
+
+        thickness = 3 if color_conf >= color_conf_threshold else 1
+        cv2.rectangle(debug, (x1, y1), (x2, y2), draw_color, thickness)
+
+        label = f"{idx}: {color} {color_conf:.2f}"
+        if len(top_scores) > 1:
+            label += f" | {top_scores[1][0]} {top_scores[1][1]:.2f}"
+
+        label_size = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.5, 1)[0]
+        label_y = max(0, y1 - label_size[1] - 8)
+        label_x2 = min(debug.shape[1] - 1, x1 + label_size[0] + 6)
+        cv2.rectangle(
+            debug,
+            (x1, label_y),
+            (label_x2, label_y + label_size[1] + 8),
+            draw_color,
+            -1,
+        )
+
+        text_color = (0, 0, 0) if color == "white" else (255, 255, 255)
+        cv2.putText(
+            debug,
+            label,
+            (x1 + 3, label_y + label_size[1] + 4),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.5,
+            text_color,
+            1,
+            cv2.LINE_AA,
+        )
+
+    return debug
 
 
 def run_color_route_demo(args):
@@ -58,6 +133,7 @@ def run_color_route_demo(args):
     colored_detections = recognizer.recognize(image, detections)
     routes = aggregator.group_by_color(colored_detections, image_width=image.shape[1])
 
+    color_debug = draw_color_debug(image, colored_detections, args.color_conf)
     annotated = visualizer.visualize_routes(
         image,
         routes,
@@ -66,11 +142,13 @@ def run_color_route_demo(args):
     )
 
     annotated_path = output_dir / f"{image_path.stem}_color_routes.jpg"
+    color_debug_path = output_dir / f"{image_path.stem}_color_debug.jpg"
     holds_path = output_dir / f"{image_path.stem}_holds.json"
     routes_path = output_dir / f"{image_path.stem}_routes.json"
     summary_path = output_dir / f"{image_path.stem}_summary.json"
 
     cv2.imwrite(str(annotated_path), annotated)
+    cv2.imwrite(str(color_debug_path), color_debug)
 
     holds_json = [det.to_dict() for det in colored_detections]
     routes_json = {route_id: route.to_dict() for route_id, route in routes.items()}
@@ -83,6 +161,7 @@ def run_color_route_demo(args):
         "color_distribution": _count_by_color(colored_detections),
         "outputs": {
             "annotated": str(annotated_path),
+            "color_debug": str(color_debug_path),
             "holds": str(holds_path),
             "routes": str(routes_path),
         },
