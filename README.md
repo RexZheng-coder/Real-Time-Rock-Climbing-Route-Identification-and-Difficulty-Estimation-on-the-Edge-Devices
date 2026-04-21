@@ -28,6 +28,12 @@ Run the Streamlit demo:
 streamlit run app.py
 ```
 
+Then open the local URL shown by Streamlit, usually:
+
+```text
+http://localhost:8501
+```
+
 Run a simple detection test:
 
 ```bash

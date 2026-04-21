@@ -121,7 +121,7 @@ class RouteVisualizer:
         route_colors = {}
 
         for color_name in routes.keys():
-            normalized_name = str(color_name).lower()
+            normalized_name = str(color_name).lower().split('_')[0]
             # Use predefined colors if available
             if normalized_name in self.ROUTE_COLORS:
                 route_colors[color_name] = self.ROUTE_COLORS[normalized_name]
@@ -142,7 +142,7 @@ class RouteVisualizer:
         for route_id, route_value in routes.items():
             if hasattr(route_value, 'to_dict'):
                 route_dict = route_value.to_dict()
-                color_name = route_dict.get('color', route_id)
+                color_name = route_id
                 holds = route_dict.get('ordered_holds') or route_dict.get('holds', [])
             else:
                 color_name = route_id
