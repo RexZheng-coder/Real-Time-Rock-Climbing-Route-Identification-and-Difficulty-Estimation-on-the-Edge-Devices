@@ -1,169 +1,168 @@
 """
-修复的 ONNX 后处理 - 处理 [1, 9, 3549] 格式
+Generic YOLOv8 ONNX post-processing for RCRI hold detection.
 
-输出格式: [1, 9, 3549]
-- Batch: 1
-- 9 个输出通道:
-  * [0-3]: x, y, w, h (未normalize的坐标, 范围约 0-500)
-  * [4]: objectness (已sigmoid, 范围 [0, 1])
-  * [5-8]: 类别分数 (已sigmoid, 范围 [0, 1], 只有4个!)
-- 3549 个格子 (52×52 + 26×26 + 13×13)
+This parser supports the common Ultralytics detection tensor layouts:
 
-关键修复:
-1. 坐标已经是像素单位，w,h也是像素单位
-2. 置信度已经是 sigmoid 处理过的概率，不要再应用
-3. 只有4个类别通道，所以最后一个类别没有输出
-4. 模型训练不良导致所有分数都很低，需要降低阈值
+- [1, 4 + nc, N]  -> xywh + class scores
+- [1, 5 + nc, N]  -> xywh + objectness + class scores
+- [1, N, 4 + nc]
+- [1, N, 5 + nc]
+
+The RCRI detector currently uses 5 hold classes:
+Crimp, Jug, Pinch, Pocket, Sloper.
 """
 
-import numpy as np
 from pathlib import Path
 import sys
+
+import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent))
 from color_recognizer import Detection
 
 
-def onnx_postprocess_fixed(outputs, img_h, img_w, conf_threshold=0.3):
-    """
-    处理 [1, 9, 3549] 格式的 ONNX 输出
-    """
+CLASS_NAMES = ["Crimp", "Jug", "Pinch", "Pocket", "Sloper"]
 
-    if isinstance(outputs, (list, tuple)):
-        output = outputs[0]
-    else:
-        output = outputs
 
-    # 移除 batch 维度: [1, 9, 3549] -> [9, 3549]
-    if output.ndim == 3:
+def _sigmoid_if_needed(values):
+    values = values.astype(np.float32)
+    if values.size and (values.min() < 0.0 or values.max() > 1.0):
+        values = 1.0 / (1.0 + np.exp(-values))
+    return values
+
+
+def _to_candidate_rows(output, num_classes):
+    """
+    Convert ONNX output into [N, C] rows.
+    """
+    if isinstance(output, (list, tuple)):
         output = output[0]
 
-    print(f"[ONNX] 输出形状: {output.shape}")
-    print(f"[ONNX] 全局值域: [{output.min():.4f}, {output.max():.4f}]")
+    output = np.asarray(output)
+    if output.ndim == 3 and output.shape[0] == 1:
+        output = output[0]
+
+    if output.ndim != 2:
+        raise ValueError(f"Unsupported ONNX output shape: {output.shape}")
+
+    min_channels = 4 + num_classes
+
+    # Layout [C, N], common for YOLOv8 exports.
+    if output.shape[0] in (min_channels, min_channels + 1):
+        return output.T
+
+    # Layout [N, C].
+    if output.shape[1] in (min_channels, min_channels + 1):
+        return output
+
+    # Fall back to the smaller dimension as channels when possible.
+    if output.shape[0] < output.shape[1] and output.shape[0] >= min_channels:
+        return output.T
+    if output.shape[1] >= min_channels:
+        return output
+
+    raise ValueError(f"Cannot infer YOLO output layout from shape: {output.shape}")
+
+
+def _xywh_to_xyxy(row, img_h, img_w, input_size):
+    x, y, w, h = [float(v) for v in row[:4]]
+
+    scale_x = img_w / float(input_size)
+    scale_y = img_h / float(input_size)
+
+    x *= scale_x
+    y *= scale_y
+    w *= scale_x
+    h *= scale_y
+
+    x1 = int(max(0, x - w / 2))
+    y1 = int(max(0, y - h / 2))
+    x2 = int(min(img_w, x + w / 2))
+    y2 = int(min(img_h, y + h / 2))
+
+    return [x1, y1, x2, y2]
+
+
+def _iou(box_a, box_b):
+    ax1, ay1, ax2, ay2 = box_a
+    bx1, by1, bx2, by2 = box_b
+
+    inter_x1 = max(ax1, bx1)
+    inter_y1 = max(ay1, by1)
+    inter_x2 = min(ax2, bx2)
+    inter_y2 = min(ay2, by2)
+
+    if inter_x2 <= inter_x1 or inter_y2 <= inter_y1:
+        return 0.0
+
+    inter_area = (inter_x2 - inter_x1) * (inter_y2 - inter_y1)
+    area_a = max(0, ax2 - ax1) * max(0, ay2 - ay1)
+    area_b = max(0, bx2 - bx1) * max(0, by2 - by1)
+    union = area_a + area_b - inter_area
+    return inter_area / union if union else 0.0
+
+
+def _nms(detections, iou_threshold):
+    detections = sorted(detections, key=lambda det: det.confidence, reverse=True)
+    kept = []
+
+    for det in detections:
+        duplicate = False
+        for existing in kept:
+            if det.class_id == existing.class_id and _iou(det.bbox, existing.bbox) > iou_threshold:
+                duplicate = True
+                break
+        if not duplicate:
+            kept.append(det)
+
+    return kept
+
+
+def onnx_postprocess_fixed(
+    outputs,
+    img_h,
+    img_w,
+    conf_threshold=0.3,
+    input_size=416,
+    class_names=None,
+    nms_threshold=0.45,
+):
+    """
+    Convert YOLOv8 ONNX output into Detection objects.
+    """
+    class_names = class_names or CLASS_NAMES
+    num_classes = len(class_names)
+    rows = _to_candidate_rows(outputs, num_classes)
 
     detections = []
-    class_names = ['Crimp', 'Jug', 'Pinch', 'Pocket', 'Sloper']
+    min_no_obj_channels = 4 + num_classes
+    has_objectness = rows.shape[1] >= min_no_obj_channels + 1
 
-    # 提取各通道 (output[i] = 所有 3549 个格子的第 i 个特征)
-    xs = output[0]           # [3549]
-    ys = output[1]           # [3549]
-    ws = output[2]           # [3549]
-    hs = output[3]           # [3549]
-    obj_confs = output[4]    # [3549] 已是概率 [0, 1]!
-    # 类别分数: 只有 4 个通道 (5-8)
-    class_scores_raw = output[5:9]  # [4, 3549] 已是概率
+    for row in rows:
+        if has_objectness:
+            objectness = _sigmoid_if_needed(np.array([row[4]], dtype=np.float32))[0]
+            class_scores = _sigmoid_if_needed(row[5:5 + num_classes])
+            class_id = int(np.argmax(class_scores))
+            confidence = float(objectness * class_scores[class_id])
+        else:
+            class_scores = _sigmoid_if_needed(row[4:4 + num_classes])
+            class_id = int(np.argmax(class_scores))
+            confidence = float(class_scores[class_id])
 
-    print(f"[ONNX] x 范围: [{xs.min():.2f}, {xs.max():.2f}]")
-    print(f"[ONNX] y 范围: [{ys.min():.2f}, {ys.max():.2f}]")
-    print(f"[ONNX] w 范围: [{ws.min():.2f}, {ws.max():.2f}]")
-    print(f"[ONNX] h 范围: [{hs.min():.2f}, {hs.max():.2f}]")
-    print(f"[ONNX] obj_conf 范围: [{obj_confs.min():.6f}, {obj_confs.max():.6f}]")
-    print(f"[ONNX] 中位数 obj_conf: {np.median(obj_confs):.6f}")
-    print(f"[ONNX] 平均数 obj_conf: {obj_confs.mean():.6f}")
-    print(f"[ONNX] class_scores 范围: [{class_scores_raw.min():.6f}, {class_scores_raw.max():.6f}]")
-
-    # 坐标缩放因子 (从 416×416 到原始尺寸)
-    scale_x = img_w / 416.0
-    scale_y = img_h / 416.0
-
-    # 对模型性能差的情况进行补偿
-    # 由于置信度都很低，我们需要降低阈值
-    adjusted_conf_threshold = min(conf_threshold, 0.1)  # 降低阈值到 10%
-    print(f"[ONNX] 使用调整后的阈值: {adjusted_conf_threshold:.4f} (原始: {conf_threshold:.4f})")
-
-    # 遍历所有 3549 个格子
-    for cell_idx in range(3549):
-        obj_conf = float(obj_confs[cell_idx])
-
-        # 第一层过滤: objectness 太低
-        if obj_conf < adjusted_conf_threshold * 0.5:
+        if confidence < conf_threshold:
             continue
 
-        # 获取类别分数 (只有 4 个类别)
-        cell_class_scores = class_scores_raw[:, cell_idx]  # [4]
-        class_id = int(np.argmax(cell_class_scores))
-        class_conf = float(cell_class_scores[class_id])
-
-        # 第二层过滤: 类别分数太低
-        if class_conf < adjusted_conf_threshold * 0.5:
+        bbox = _xywh_to_xyxy(row, img_h, img_w, input_size)
+        if bbox[0] >= bbox[2] or bbox[1] >= bbox[3]:
             continue
 
-        # 计算最终置信度 (乘积: 联合概率)
-        final_conf = obj_conf * class_conf
-
-        # 第三层过滤: 最终置信度
-        if final_conf < adjusted_conf_threshold:
-            continue
-
-        # ========== 坐标处理 ==========
-        # YOLO 格式: x,y 是中心点(像素坐标)，w,h 是宽高(像素坐标)
-        x = float(xs[cell_idx])
-        y = float(ys[cell_idx])
-        w = float(ws[cell_idx])
-        h = float(hs[cell_idx])
-
-        # 缩放到原始图像尺寸
-        x *= scale_x
-        y *= scale_y
-        w *= scale_x
-        h *= scale_y
-
-        # 转换为左上-右下坐标
-        x1 = int(max(0, x - w / 2))
-        y1 = int(max(0, y - h / 2))
-        x2 = int(min(img_w, x + w / 2))
-        y2 = int(min(img_h, y + h / 2))
-
-        # 验证有效性
-        if x1 >= x2 or y1 >= y2:
-            continue
-
-        det = Detection(
-            class_id=class_id,
-            class_name=class_names[class_id] if class_id < len(class_names) else f"Class_{class_id}",
-            confidence=float(final_conf),
-            bbox=[x1, y1, x2, y2]
+        detections.append(
+            Detection(
+                class_id=class_id,
+                class_name=class_names[class_id] if class_id < len(class_names) else f"Class_{class_id}",
+                confidence=confidence,
+                bbox=bbox,
+            )
         )
-        detections.append(det)
 
-    print(f"[ONNX] 检测到 {len(detections)} 个把手 (NMS 前)")
-
-    # ========== NMS 处理 ==========
-    if len(detections) > 0:
-        # 按置信度排序
-        detections.sort(key=lambda d: d.confidence, reverse=True)
-
-        # 简单 NMS
-        filtered = []
-        for det in detections:
-            is_duplicate = False
-
-            for existing in filtered:
-                # 计算 IOU
-                x1_i, y1_i, x2_i, y2_i = det.bbox
-                x1_e, y1_e, x2_e, y2_e = existing.bbox
-
-                inter_x1 = max(x1_i, x1_e)
-                inter_y1 = max(y1_i, y1_e)
-                inter_x2 = min(x2_i, x2_e)
-                inter_y2 = min(y2_i, y2_e)
-
-                if inter_x2 > inter_x1 and inter_y2 > inter_y1:
-                    inter_area = (inter_x2 - inter_x1) * (inter_y2 - inter_y1)
-                    area_i = (x2_i - x1_i) * (y2_i - y1_i)
-                    area_e = (x2_e - x1_e) * (y2_e - y1_e)
-                    union_area = area_i + area_e - inter_area
-
-                    iou = inter_area / union_area if union_area > 0 else 0
-
-                    if iou > 0.4:  # IOU 阈值
-                        is_duplicate = True
-                        break
-
-            if not is_duplicate:
-                filtered.append(det)
-
-        detections = filtered
-
-    print(f"[ONNX] 最终 {len(detections)} 个把手 (NMS 后)")
-    return detections
+    return _nms(detections, nms_threshold)

@@ -13,6 +13,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 import streamlit as st
+import yaml
 from PIL import Image
 
 
@@ -26,13 +27,25 @@ from route_aggregator import RouteAggregator
 from route_visualizer import RouteVisualizer
 
 
-MODEL_PATHS = {
-    "YOLOv8s final PyTorch": "weights/yolov8s_final/best.pt",
-    "YOLOv8s final ONNX": "weights/yolov8s_final/best.onnx",
-    "YOLOv8n fast ONNX": "weights/models/yolov8n_fast/best.onnx",
-    "YOLOv8s balanced ONNX": "weights/models/yolov8s_balanced/best.onnx",
-    "YOLOv8m accurate ONNX": "weights/models/yolov8m_accurate/best.onnx",
-}
+def load_model_options(config_path="config/model_paths.yaml"):
+    path = ROOT / config_path
+    if not path.exists():
+        return {"YOLOv8s final PyTorch": "weights/yolov8s_final/best.pt"}
+
+    config = yaml.safe_load(path.read_text(encoding="utf-8"))
+    options = {}
+    for model_name, model_info in config.get("models", {}).items():
+        description = model_info.get("description", "")
+        for fmt in ("pt", "onnx"):
+            model_path = model_info.get(fmt)
+            if not model_path:
+                continue
+            label = f"{model_name} [{fmt.upper()}]"
+            if description:
+                label += f" - {description}"
+            options[label] = model_path
+
+    return options
 
 
 def bgr_to_rgb(image_bgr):
@@ -92,11 +105,13 @@ st.set_page_config(
 st.title("RCRI Climbing Route Analysis")
 
 st.sidebar.header("Model")
-model_choice = st.sidebar.selectbox("Hold detector", list(MODEL_PATHS.keys()), index=0)
-model_path = MODEL_PATHS[model_choice]
+model_paths = load_model_options()
+model_choice = st.sidebar.selectbox("Hold detector", list(model_paths.keys()), index=0)
+model_rel_path = model_paths[model_choice]
+model_path = str(ROOT / model_rel_path)
 
 if not Path(model_path).exists():
-    st.sidebar.error(f"Model file not found: {model_path}")
+    st.sidebar.error(f"Model file not found: {model_rel_path}")
     st.stop()
 
 st.sidebar.header("Detection")
@@ -212,7 +227,7 @@ routes_json = {route_id: route.to_dict() for route_id, route in routes.items()}
 summary_json = {
     "image_name": uploaded_file.name,
     "image_size": {"width": width, "height": height},
-    "model": model_path,
+    "model": model_rel_path,
     "hold_confidence_threshold": conf_threshold,
     "color_confidence_threshold": color_conf_threshold,
     "num_detections": len(detections),
