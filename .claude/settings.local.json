@@ -1,8 +1,0 @@
-{
-  "permissions": {
-    "allow": [
-      "Bash(sshpass -p 54246495 ssh -o StrictHostKeyChecking=no yj2923@192.168.55.1 \"echo 54246495 | sudo -S docker exec -e PYTHONIOENCODING=utf-8 -w /workspace assign5_run python3 scripts/realtime_inference.py --camera 0 --output /workspace/outputs/camera_result.mp4 2>&1 | head -50 &\")",
-      "Bash(sshpass -p 54246495 ssh -o StrictHostKeyChecking=no yj2923@192.168.55.1 \"echo 54246495 | sudo -S docker exec assign5_run ls -lh /workspace/outputs/ 2>&1\")"
-    ]
-  }
-}
