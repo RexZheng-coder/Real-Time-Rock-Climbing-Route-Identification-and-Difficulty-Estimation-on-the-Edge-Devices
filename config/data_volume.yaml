@@ -1,0 +1,7 @@
+path: /Users/jyj/Desktop/RCRI_PROJECT/data/volume_det
+train: images/train
+val: images/val
+test: images/test
+
+nc: 2
+names: ['Hold', 'Volume']
