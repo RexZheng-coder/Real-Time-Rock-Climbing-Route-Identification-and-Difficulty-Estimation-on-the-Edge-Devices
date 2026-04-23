@@ -19,46 +19,51 @@ wheels/
 *.egg-info/
 .installed.cfg
 *.egg
+*.pyc
 
-# Virtual environments
+# Virtual environment
 venv/
-ENV/
 env/
 
-# IDE
-.vscode/
-.idea/
-*.swp
-*.swo
-*~
-
-# Data & Models
+# Data (large files - download separately)
 data/images/
 data/labels/
-weights/*.pt
-weights/best.onnx
-runs/
-*.log
-
-# ONNX models are tracked (not ignored)
-!weights/models/*/best.onnx
-
-# Jupyter
-.ipynb_checkpoints/
-
-# OS
-.DS_Store
-Thumbs.db
-
-# Temporary
-*.tmp
-.cache/
+data/images_mixed_backup/
+data/labels_mixed_backup/
 data/holdonly/
 data/sixclass/
 data/volume_det/
 data/labels_holdonly/
-data/images_mixed_backup/
-data/labels_mixed_backup/
+
+# Model weights (large files)
+weights/*.pt
+weights/*.onnx
+weights/models/
+weights/yolov8s_final/
 weights/best_*.pt
-.claude/
+*.pt
+
+# Training runs
+runs/
+
+# Videos and outputs
+*.mp4
+outputs/
+
+# Test images
 myowntest/
+
+# IDE and OS
+.DS_Store
+.vscode/
+.idea/
+*.swp
+
+# Claude Code
+.claude/
+
+# Logs
+*.log
+
+# Jupyter
+.ipynb_checkpoints/
