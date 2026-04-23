@@ -61,3 +61,4 @@ data/images_mixed_backup/
 data/labels_mixed_backup/
 weights/best_*.pt
 .claude/
+myowntest/

@@ -1,0 +1,7 @@
+path: /Users/jyj/Desktop/RCRI_PROJECT/data
+train: images_mixed_backup/train
+val: images_mixed_backup/val
+test: images_mixed_backup/test
+
+nc: 6
+names: ['Crimp', 'Jug', 'Pinch', 'Pocket', 'Sloper', 'Unknown']
