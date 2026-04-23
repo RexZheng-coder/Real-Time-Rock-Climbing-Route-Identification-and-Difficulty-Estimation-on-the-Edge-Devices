@@ -72,10 +72,22 @@ colors:
 recognition_params:
   # 在 bbox 内采样的像素百分比 (0-1)
   # 1.0 = 使用所有像素, 0.5 = 随机采样50%
-  sample_rate: 0.8
+  sample_rate: 1.0
+
+  # 只看 bbox 中心区域，减少墙面/背景进入颜色统计
+  center_crop_ratio: 0.68
+
+  # 使用椭圆 mask 进一步避开 bbox 四角背景
+  use_ellipse_mask: true
+
+  # 前景像素过滤：优先统计高饱和且不过暗/不过曝的像素
+  min_saturation: 45
+  min_value: 40
+  max_value: 245
+  min_valid_pixel_ratio: 0.03
 
   # 颜色直方图: 需要超过多少百分比的像素属于该颜色才算识别成功
-  color_confidence_threshold: 0.3
+  color_confidence_threshold: 0.25
 
   # 是否忽略背景颜色 (白色/灰色)
   ignore_background: true

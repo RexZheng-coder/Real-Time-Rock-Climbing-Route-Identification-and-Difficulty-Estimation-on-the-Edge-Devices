@@ -23,11 +23,35 @@ class Route:
         if self.num_holds is None:
             self.num_holds = len(self.holds)
 
+    @staticmethod
+    def _hold_to_dict(hold):
+        hold_dict = hold.to_dict() if hasattr(hold, 'to_dict') else dict(hold)
+        if 'center' not in hold_dict:
+            x1, y1, x2, y2 = hold_dict['bbox']
+            hold_dict['center'] = [(x1 + x2) // 2, (y1 + y2) // 2]
+        return hold_dict
+
+    @staticmethod
+    def _center_y(hold):
+        hold_dict = Route._hold_to_dict(hold)
+        return hold_dict['center'][1]
+
+    @property
+    def ordered_holds(self):
+        """按攀爬方向排序：图像底部到顶部。"""
+        return sorted(self.holds, key=self._center_y, reverse=True)
+
+    @property
+    def path_points(self):
+        return [self._hold_to_dict(h)['center'] for h in self.ordered_holds]
+
     def to_dict(self):
         return {
             'color': self.color,
             'num_holds': self.num_holds,
-            'holds': [h.to_dict() if hasattr(h, 'to_dict') else h for h in self.holds],
+            'holds': [self._hold_to_dict(h) for h in self.holds],
+            'ordered_holds': [self._hold_to_dict(h) for h in self.ordered_holds],
+            'path_points': self.path_points,
         }
 
 
@@ -110,7 +134,7 @@ class RouteAggregator:
         color_route_counters = {}  # 每种颜色的路线计数
 
         for color, holds in color_groups.items():
-            # 按 y 坐标从上到下排序
+            # 按 y 坐标从上到下排序，用于空间连续性聚类
             sorted_holds = sorted(holds, key=lambda h: (h.bbox[1] + h.bbox[3]) / 2)
 
             # 贪心聚类: 相同颜色的把手按水平接近性分组
@@ -130,19 +154,15 @@ class RouteAggregator:
 
     def _cluster_holds_by_vertical_continuity(self, sorted_holds: List, image_width: int) -> List[List]:
         """
-        根据空间接近性将把手分组 (改进版)
+        根据空间接近性将把手分组 (改进版 v2)
 
-        分组规则 (优先级递减):
-        1. 颜色相同 (必要条件，已在外层过滤)
-        2. 水平跨度 < max_horizontal_gap * image_width (重要)
-        3. 握点类型一致性 (基本忽略，权重 ~1%)
+        改进: 使用最近邻距离而非总跨度，每个 hold 检查所有现有簇
 
         算法:
-        - 从上到下扫描把手 (已按y排序)
-        - 贪心聚类: 新把手加入现有簇如果：
-           水平跨度不超过 max_horizontal_gap
-           (可选) 竖直距离不超过 max_vertical_gap (如果设置)
+        - 对每个 hold，计算到所有现有簇中最近 hold 的欧氏距离
+        - 如果最近距离 < 阈值，加入该簇
         - 否则启动新簇
+        - 最后合并距离很近的簇
 
         Args:
             sorted_holds: 按 y 坐标排序的把手列表
@@ -154,46 +174,57 @@ class RouteAggregator:
         if not sorted_holds:
             return []
 
+        # 距离阈值: 使用 max_horizontal_gap * image_width 作为最大邻居距离
+        max_dist = self.max_horizontal_gap * image_width
+
+        def hold_center(h):
+            return ((h.bbox[0] + h.bbox[2]) / 2, (h.bbox[1] + h.bbox[3]) / 2)
+
+        def dist(h1, h2):
+            c1, c2 = hold_center(h1), hold_center(h2)
+            return ((c1[0] - c2[0])**2 + (c1[1] - c2[1])**2)**0.5
+
         clusters = [[sorted_holds[0]]]
-        max_horizontal_gap = self.max_horizontal_gap * image_width
 
         for i in range(1, len(sorted_holds)):
             current_hold = sorted_holds[i]
-            current_cluster = clusters[-1]
-            last_hold_in_cluster = current_cluster[-1]
 
-            # 计算当前把手的 x 中心
-            hold_x_center = (current_hold.bbox[0] + current_hold.bbox[2]) / 2
+            # Find the closest cluster (by nearest hold in each cluster)
+            best_cluster_idx = -1
+            best_dist = float('inf')
 
-            # 计算簇内所有把手的 x 坐标范围
-            cluster_x_coords = [
-                (h.bbox[0] + h.bbox[2]) / 2 for h in current_cluster
-            ]
-            cluster_x_min = min(cluster_x_coords)
-            cluster_x_max = max(cluster_x_coords)
+            for ci, cluster in enumerate(clusters):
+                for ch in cluster:
+                    d = dist(current_hold, ch)
+                    if d < best_dist:
+                        best_dist = d
+                        best_cluster_idx = ci
 
-            # 计算加入新把手后的 x 范围
-            new_x_min = min(cluster_x_min, hold_x_center)
-            new_x_max = max(cluster_x_max, hold_x_center)
-            new_width = new_x_max - new_x_min
-
-            # 判断: 新宽度是否在阈值内
-            passes_horizontal_check = new_width <= max_horizontal_gap
-
-            # (可选) 检查竖直距离
-            passes_vertical_check = True
-            if self.max_vertical_gap is not None:
-                last_y = (last_hold_in_cluster.bbox[1] + last_hold_in_cluster.bbox[3]) / 2
-                current_y = (current_hold.bbox[1] + current_hold.bbox[3]) / 2
-                vertical_distance = current_y - last_y
-                passes_vertical_check = vertical_distance <= self.max_vertical_gap
-
-            # 如果同时通过水平和竖直检查，加入当前簇
-            if passes_horizontal_check and passes_vertical_check:
-                current_cluster.append(current_hold)
+            if best_dist <= max_dist:
+                clusters[best_cluster_idx].append(current_hold)
             else:
-                # 启动新簇 (水平或竖直距离超过阈值)
                 clusters.append([current_hold])
+
+        # Merge clusters that are close to each other
+        merged = True
+        while merged:
+            merged = False
+            for i in range(len(clusters)):
+                for j in range(i + 1, len(clusters)):
+                    # Check min distance between any holds in cluster i and j
+                    min_d = float('inf')
+                    for hi in clusters[i]:
+                        for hj in clusters[j]:
+                            d = dist(hi, hj)
+                            if d < min_d:
+                                min_d = d
+                    if min_d <= max_dist:
+                        clusters[i].extend(clusters[j])
+                        clusters.pop(j)
+                        merged = True
+                        break
+                if merged:
+                    break
 
         return clusters
 
