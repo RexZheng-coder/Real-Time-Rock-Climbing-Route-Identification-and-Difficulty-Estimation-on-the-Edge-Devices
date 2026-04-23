@@ -16,15 +16,16 @@ class RouteVisualizer:
 
     # Color palette for route visualization (BGR format)
     ROUTE_COLORS = {
-        'Red': (0, 0, 255),
-        'Blue': (255, 0, 0),
-        'Green': (0, 255, 0),
-        'Yellow': (0, 255, 255),
-        'Orange': (0, 165, 255),
-        'Purple': (255, 0, 255),
-        'Black': (100, 100, 100),
-        'White': (255, 255, 255),
-        'Unknown': (128, 128, 128),
+        'red': (0, 0, 255),
+        'blue': (255, 0, 0),
+        'green': (0, 255, 0),
+        'yellow': (0, 255, 255),
+        'orange': (0, 165, 255),
+        'purple': (255, 0, 255),
+        'cyan': (255, 255, 0),
+        'black': (100, 100, 100),
+        'white': (255, 255, 255),
+        'unknown': (128, 128, 128),
     }
 
     # Alternative colors for routes (if needed)
@@ -66,12 +67,12 @@ class RouteVisualizer:
         """
         image_vis = image.copy()
 
-        # Assign colors to routes
-        route_colors = self._assign_route_colors(routes)
+        normalized_routes = self._normalize_routes(routes)
+        route_colors = self._assign_route_colors(normalized_routes)
 
         # Draw each route
         route_idx = 1
-        for color_name, holds in sorted(routes.items()):
+        for color_name, holds in sorted(normalized_routes.items()):
             if not holds:
                 continue
 
@@ -120,15 +121,52 @@ class RouteVisualizer:
         route_colors = {}
 
         for color_name in routes.keys():
+            normalized_name = str(color_name).lower().split('_')[0]
             # Use predefined colors if available
-            if color_name in self.ROUTE_COLORS:
-                route_colors[color_name] = self.ROUTE_COLORS[color_name]
+            if normalized_name in self.ROUTE_COLORS:
+                route_colors[color_name] = self.ROUTE_COLORS[normalized_name]
             else:
                 # Use bright colors for unknown routes
                 idx = len(route_colors) % len(self.BRIGHT_COLORS)
                 route_colors[color_name] = self.BRIGHT_COLORS[idx]
 
         return route_colors
+
+    @staticmethod
+    def _normalize_routes(routes: Dict) -> Dict[str, List[Dict]]:
+        """
+        Accept Route objects, lists of Detection objects, or lists of dicts.
+        Return a visualization-ready mapping with `bbox`, `center`, and labels.
+        """
+        normalized = {}
+        for route_id, route_value in routes.items():
+            if hasattr(route_value, 'to_dict'):
+                route_dict = route_value.to_dict()
+                color_name = route_id
+                holds = route_dict.get('ordered_holds') or route_dict.get('holds', [])
+            else:
+                color_name = route_id
+                holds = route_value
+
+            normalized[color_name] = [
+                RouteVisualizer._normalize_hold(hold) for hold in holds
+            ]
+
+        return normalized
+
+    @staticmethod
+    def _normalize_hold(hold) -> Dict:
+        if hasattr(hold, 'to_dict'):
+            hold = hold.to_dict()
+        else:
+            hold = dict(hold)
+
+        if 'center' not in hold:
+            x1, y1, x2, y2 = hold['bbox']
+            hold['center'] = [(x1 + x2) // 2, (y1 + y2) // 2]
+
+        hold.setdefault('class_name', 'Hold')
+        return hold
 
     def _draw_hold_box(
         self,

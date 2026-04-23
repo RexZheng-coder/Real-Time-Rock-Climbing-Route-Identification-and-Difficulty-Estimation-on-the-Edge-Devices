@@ -1,8 +1,10 @@
 """
-RCRI Climbing Hold Detection Interface - Two-Stage Pipeline
+RCRI Climbing Hold Detection Interface - Full Pipeline
 
-View 1: Hold Detection (all holds)
-View 2: Hold Classification (6 types + Unknown)
+Tab 1: Hold Detection (all holds)
+Tab 2: Hold Classification (5 types + Unknown)
+Tab 3: Color & Routes (color recognition + route grouping)
+Tab 4: Difficulty Analysis (V-grade estimation)
 
 Usage: streamlit run app.py
 """
@@ -13,10 +15,17 @@ import numpy as np
 from pathlib import Path
 import sys
 import io
+import json
 from PIL import Image
 from collections import defaultdict
 
-sys.path.insert(0, str(Path(__file__).parent / "scripts"))
+ROOT = Path(__file__).parent
+sys.path.insert(0, str(ROOT / "scripts"))
+
+from color_recognizer import ColorRecognizer, Detection
+from route_aggregator import RouteAggregator
+from route_visualizer import RouteVisualizer
+from difficulty_estimator import DifficultyEstimator, GradeMapper, WALL_ANGLE_OPTIONS
 
 st.set_page_config(
     page_title="RCRI Hold Detection",
@@ -27,45 +36,38 @@ st.set_page_config(
 st.title("RCRI Climbing Hold Detection System")
 st.markdown("---")
 
-# --- Sidebar ---
-st.sidebar.header("Configuration")
+# ============================================================
+# Sidebar
+# ============================================================
+st.sidebar.header("Models")
 
 model_choice = st.sidebar.selectbox(
     "Hold Detector (Stage 1)",
-    options=[
-        "Fast (YOLOv8n)",
-        "Balanced (YOLOv8s)",
-        "Accurate (YOLOv8m)",
-    ],
+    options=["Fast (YOLOv8n)", "Balanced (YOLOv8s)", "Accurate (YOLOv8m)"],
     help="Fast: Real-time | Balanced: General purpose | Accurate: Offline analysis"
 )
 
 hold_model_paths = {
-    "Fast (YOLOv8n)": "weights/best_hold_n.pt",         # mAP50=0.789
-    "Balanced (YOLOv8s)": "weights/best_hold_s.pt",      # mAP50=0.825
-    "Accurate (YOLOv8m)": "weights/best_hold_m.pt",      # mAP50=0.835
+    "Fast (YOLOv8n)": "weights/best_hold_n.pt",
+    "Balanced (YOLOv8s)": "weights/best_hold_s.pt",
+    "Accurate (YOLOv8m)": "weights/best_hold_m.pt",
 }
 
 classifier_choice = st.sidebar.selectbox(
     "Classifier (Stage 2)",
-    options=[
-        "Fast (YOLOv8n)",
-        "Balanced (YOLOv8s)",
-        "Accurate (YOLOv8m)",
-    ],
+    options=["Fast (YOLOv8n)", "Balanced (YOLOv8s)", "Accurate (YOLOv8m)"],
     help="Classifies detected holds into specific types"
 )
 
 class_model_paths = {
-    "Fast (YOLOv8n)": "weights/best_class_n.pt",         # 5-class mAP50=0.781
-    "Balanced (YOLOv8s)": "weights/best_class_s.pt",      # 5-class mAP50=0.763
-    "Accurate (YOLOv8m)": "weights/best_class_m.pt",      # 5-class mAP50=0.796
+    "Fast (YOLOv8n)": "weights/best_class_n.pt",
+    "Balanced (YOLOv8s)": "weights/best_class_s.pt",
+    "Accurate (YOLOv8m)": "weights/best_class_m.pt",
 }
 
-# Resolve model paths with fallbacks
+# Resolve with fallbacks
 hold_model_path = hold_model_paths[model_choice]
 if not Path(hold_model_path).exists():
-    # Try any available hold model
     for p in ["weights/best_hold_m.pt", "weights/best_hold_s.pt", "weights/best_hold_n.pt"]:
         if Path(p).exists():
             hold_model_path = p
@@ -75,8 +77,7 @@ if not Path(hold_model_path).exists():
 
 class_model_path = class_model_paths[classifier_choice]
 if not Path(class_model_path).exists():
-    # Try any 6class model, then fallback to original 5-class
-    for p in ["weights/best_6class_m.pt", "weights/best_6class_s.pt", "weights/best_6class_n.pt", "weights/best.pt"]:
+    for p in ["weights/best_class_m.pt", "weights/best_class_s.pt", "weights/best_class_n.pt", "weights/best.pt"]:
         if Path(p).exists():
             class_model_path = p
             break
@@ -84,27 +85,24 @@ if not Path(class_model_path).exists():
         class_model_path = None
 
 st.sidebar.markdown("---")
+st.sidebar.header("Detection")
 
-conf_threshold = st.sidebar.slider(
-    "Confidence Threshold",
-    min_value=0.01,
-    max_value=0.5,
-    value=0.1,
-    step=0.01,
-)
-
+conf_threshold = st.sidebar.slider("Confidence Threshold", 0.01, 0.5, 0.1, 0.01)
 iou_threshold = st.sidebar.slider(
-    "IoU Threshold (Unknown matching)",
-    min_value=0.1,
-    max_value=0.8,
-    value=0.3,
-    step=0.05,
+    "IoU Threshold (Unknown matching)", 0.1, 0.8, 0.3, 0.05,
     help="Stage 1 detections overlapping with Stage 2 above this IoU are classified; otherwise Unknown"
 )
 
+st.sidebar.markdown("---")
+st.sidebar.header("Color & Routes")
+
+color_conf_threshold = st.sidebar.slider("Color Confidence", 0.1, 0.9, 0.25, 0.05)
+min_holds = st.sidebar.number_input("Min holds per route", 1, 20, 3)
+max_horizontal_gap = st.sidebar.slider("Max horizontal gap (px)", 50, 500, 200, 10)
+
 show_info = st.sidebar.checkbox("Show Details", value=True)
 
-# Show model status
+# Model status
 st.sidebar.markdown("---")
 st.sidebar.markdown("### Model Status")
 if hold_model_path and Path(hold_model_path).exists():
@@ -116,57 +114,46 @@ if class_model_path and Path(class_model_path).exists():
 else:
     st.sidebar.error("Classification model not found")
 
-# --- Colors ---
+# ============================================================
+# Constants & Helpers
+# ============================================================
 COLORS_BGR = {
-    'Hold': (0, 200, 0),
-    'Crimp': (0, 128, 255),     # Orange in BGR
-    'Jug': (255, 128, 0),       # Blue in BGR
-    'Pinch': (0, 0, 255),       # Red in BGR
-    'Pocket': (0, 200, 0),      # Green in BGR
-    'Sloper': (255, 0, 180),    # Purple in BGR
-    'Volume': (0, 200, 200),    # Yellow in BGR
-    'Unknown': (160, 160, 160), # Gray
+    'Hold': (0, 200, 0), 'Crimp': (0, 128, 255), 'Jug': (255, 128, 0),
+    'Pinch': (0, 0, 255), 'Pocket': (0, 200, 0), 'Sloper': (255, 0, 180),
+    'Volume': (0, 200, 200), 'Unknown': (160, 160, 160),
 }
 
 COLORS_RGB_CSS = {
-    'Crimp': 'rgb(255, 128, 0)',
-    'Jug': 'rgb(0, 128, 255)',
-    'Pinch': 'rgb(255, 0, 0)',
-    'Pocket': 'rgb(0, 200, 0)',
-    'Sloper': 'rgb(180, 0, 255)',
-    'Volume': 'rgb(0, 200, 200)',
-    'Unknown': 'rgb(160, 160, 160)',
+    'Crimp': 'rgb(255,128,0)', 'Jug': 'rgb(0,128,255)', 'Pinch': 'rgb(255,0,0)',
+    'Pocket': 'rgb(0,200,0)', 'Sloper': 'rgb(180,0,255)', 'Volume': 'rgb(0,200,200)',
+    'Unknown': 'rgb(160,160,160)',
 }
 
 
 @st.cache_resource
 def load_model(path):
-    """Load a YOLO model"""
     from ultralytics import YOLO
     return YOLO(path)
 
 
-def compute_iou(box1, box2):
-    """Compute IoU between two boxes [x1,y1,x2,y2]"""
-    x1 = max(box1[0], box2[0])
-    y1 = max(box1[1], box2[1])
-    x2 = min(box1[2], box2[2])
-    y2 = min(box1[3], box2[3])
+@st.cache_resource
+def load_color_recognizer():
+    return ColorRecognizer("config/colors.yaml")
 
+
+def compute_iou(box1, box2):
+    x1 = max(box1[0], box2[0]); y1 = max(box1[1], box2[1])
+    x2 = min(box1[2], box2[2]); y2 = min(box1[3], box2[3])
     inter = max(0, x2 - x1) * max(0, y2 - y1)
     area1 = (box1[2] - box1[0]) * (box1[3] - box1[1])
     area2 = (box2[2] - box2[0]) * (box2[3] - box2[1])
     union = area1 + area2 - inter
-
     return inter / union if union > 0 else 0
 
 
 def draw_detections(image, detections, color_map):
-    """Draw bounding boxes on image with large readable labels"""
     vis = image.copy()
     h, w = vis.shape[:2]
-
-    # Scale font based on image size
     font_scale = max(0.4, min(h, w) / 1200.0)
     thickness = max(1, int(font_scale * 2))
     box_thickness = max(1, int(font_scale * 2.5))
@@ -176,48 +163,40 @@ def draw_detections(image, detections, color_map):
         name = det['class_name']
         conf = det['confidence']
         color = color_map.get(name, (160, 160, 160))
-
         cv2.rectangle(vis, (x1, y1), (x2, y2), color, box_thickness)
-
         label = f"{name} {conf:.0%}"
         label_size = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, font_scale, thickness)[0]
-
-        # Background for label
-        cv2.rectangle(
-            vis,
-            (x1, y1 - label_size[1] - 10),
-            (x1 + label_size[0] + 6, y1),
-            color, -1
-        )
-        cv2.putText(
-            vis, label,
-            (x1 + 3, y1 - 6),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            font_scale, (255, 255, 255), thickness
-        )
-
+        cv2.rectangle(vis, (x1, y1 - label_size[1] - 10), (x1 + label_size[0] + 6, y1), color, -1)
+        cv2.putText(vis, label, (x1 + 3, y1 - 6), cv2.FONT_HERSHEY_SIMPLEX, font_scale, (255, 255, 255), thickness)
     return vis
 
 
-# --- Upload ---
+def bgr_to_rgb(img):
+    return cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
+
+
+def image_to_png_bytes(img_bgr):
+    buf = io.BytesIO()
+    Image.fromarray(bgr_to_rgb(img_bgr)).save(buf, format="PNG")
+    return buf.getvalue()
+
+
+# ============================================================
+# Upload
+# ============================================================
 col_upload, col_result = st.columns(2)
 
 with col_upload:
     st.subheader("Upload Image")
-    uploaded_file = st.file_uploader(
-        "Select a climbing wall image",
-        type=["jpg", "jpeg", "png", "bmp"],
-        help="Supported formats: JPG, PNG, BMP"
-    )
+    uploaded_file = st.file_uploader("Select a climbing wall image", type=["jpg", "jpeg", "png", "bmp"])
 
 with col_result:
-    st.subheader("Detection Results")
+    st.subheader("Results")
     result_placeholder = st.empty()
 
 if uploaded_file is not None:
     image_data = uploaded_file.read()
-    image_array = np.frombuffer(image_data, np.uint8)
-    image = cv2.imdecode(image_array, cv2.IMREAD_COLOR)
+    image = cv2.imdecode(np.frombuffer(image_data, np.uint8), cv2.IMREAD_COLOR)
 
     if image is None:
         st.error("Failed to read image")
@@ -229,7 +208,9 @@ if uploaded_file is not None:
         temp_path = "/tmp/rcri_temp_image.jpg"
         cv2.imwrite(temp_path, image)
 
-        # --- Stage 1: Hold Detection ---
+        # ==================================================
+        # Stage 1: Hold Detection
+        # ==================================================
         hold_dets = []
         if hold_model_path and Path(hold_model_path).exists():
             hold_model = load_model(hold_model_path)
@@ -242,16 +223,15 @@ if uploaded_file is not None:
                     'class_name': 'Hold',
                 })
 
-        # --- Stage 2: Classification ---
+        # ==================================================
+        # Stage 2: Classification
+        # ==================================================
         class_dets = []
         if class_model_path and Path(class_model_path).exists():
             class_model = load_model(class_model_path)
-            # Detect number of classes from model
             nc = class_model.model.nc if hasattr(class_model.model, 'nc') else 5
-            if nc == 5:
-                class_names = ['Crimp', 'Jug', 'Pinch', 'Pocket', 'Sloper']
-            else:
-                class_names = ['Crimp', 'Jug', 'Pinch', 'Pocket', 'Sloper', 'Volume']
+            class_names = ['Crimp', 'Jug', 'Pinch', 'Pocket', 'Sloper'] if nc == 5 else \
+                          ['Crimp', 'Jug', 'Pinch', 'Pocket', 'Sloper', 'Volume']
 
             results = class_model(temp_path, conf=conf_threshold, imgsz=416, verbose=False)
             for box in results[0].boxes:
@@ -263,7 +243,9 @@ if uploaded_file is not None:
                     'class_name': class_names[cls_id] if cls_id < len(class_names) else f"Class_{cls_id}",
                 })
 
-        # --- Merge: classify hold detections ---
+        # ==================================================
+        # Merge: classify hold detections
+        # ==================================================
         merged_dets = []
         for hdet in hold_dets:
             best_iou = 0
@@ -287,61 +269,131 @@ if uploaded_file is not None:
                     'class_name': 'Unknown',
                 })
 
-        # --- Results Summary ---
+        # ==================================================
+        # Color Recognition & Route Grouping
+        # ==================================================
+        # Convert merged_dets to Detection objects for color recognizer
+        detection_objects = []
+        for i, d in enumerate(merged_dets):
+            detection_objects.append(Detection(
+                class_id=i, class_name=d['class_name'],
+                confidence=d['confidence'], bbox=d['bbox']
+            ))
+
+        color_recognizer = load_color_recognizer()
+        color_recognizer.params['color_confidence_threshold'] = color_conf_threshold
+        colored_detections = color_recognizer.recognize(image, detection_objects)
+
+        # Assign global ID to each colored detection
+        for idx, det in enumerate(colored_detections):
+            det.global_id = idx + 1  # 1-based numbering
+
+        # Route grouping
+        aggregator = RouteAggregator(min_holds_per_route=min_holds, max_horizontal_gap=max_horizontal_gap / w)
+        routes_dict = aggregator.group_by_color(colored_detections, image_width=w)
+        routes = list(routes_dict.values())
+
+        # Build hold ID lookup (bbox tuple -> global_id)
+        hold_id_map = {}
+        for det in colored_detections:
+            hold_id_map[tuple(det.bbox)] = det.global_id
+
+        # Route visualization
+        visualizer = RouteVisualizer()
+        route_vis = visualizer.visualize_routes(image, routes_dict)
+
+        # Draw numbered labels on a separate reference image
+        def draw_numbered_holds(img, detections, id_map):
+            vis = img.copy()
+            h_img, w_img = vis.shape[:2]
+            font_scale = max(0.4, min(h_img, w_img) / 1500.0)
+            for det in detections:
+                bbox = det.bbox
+                gid = id_map.get(tuple(bbox), 0)
+                cx = (bbox[0] + bbox[2]) // 2
+                cy = (bbox[1] + bbox[3]) // 2
+                # Circle + number
+                cv2.circle(vis, (cx, cy), 12, (0, 0, 0), -1)
+                cv2.circle(vis, (cx, cy), 12, (255, 255, 255), 2)
+                label = str(gid)
+                sz = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, font_scale, 2)[0]
+                cv2.putText(vis, label, (cx - sz[0]//2, cy + sz[1]//2),
+                            cv2.FONT_HERSHEY_SIMPLEX, font_scale, (255, 255, 255), 2)
+            return vis
+
+        numbered_img = draw_numbered_holds(image, colored_detections, hold_id_map)
+
+        # ==================================================
+        # Difficulty Estimation
+        # ==================================================
+        difficulty_estimator = DifficultyEstimator()
+
+        # Overall difficulty (uses Vertical as default)
+        overall_score, overall_features = difficulty_estimator.estimate_from_detections(
+            detection_objects, (h, w), wall_angle='Vertical (90)'
+        )
+        overall_grade = GradeMapper.score_to_grade(overall_score)
+
+        # Initialize route editing vars (populated in tab3)
+        edited_routes_dict = {}
+        route_angles = {}
+
+        # ==================================================
+        # Results Summary
+        # ==================================================
         with col_result:
             classified = sum(1 for d in merged_dets if d['class_name'] != 'Unknown')
             unknown = len(hold_dets) - classified
             result_placeholder.success(
-                f"Found **{len(hold_dets)}** holds: "
-                f"**{classified}** classified, **{unknown}** unknown"
+                f"**{len(hold_dets)}** holds | "
+                f"**{classified}** classified | "
+                f"**{len(routes)}** routes | "
+                f"Grade: **{overall_grade}** ({overall_score:.1f}/10)"
             )
 
-        # --- Two Views ---
+        # ==================================================
+        # Tabs
+        # ==================================================
         st.markdown("---")
 
-        view_col1, view_col2 = st.columns(2)
+        tab1, tab2, tab3, tab4 = st.tabs([
+            "Hold Detection",
+            "Classification",
+            "Color & Routes",
+            "Difficulty",
+        ])
 
-        with view_col1:
-            st.subheader(f"Hold Detection ({len(hold_dets)} holds)")
-            vis1 = draw_detections(image, hold_dets, COLORS_BGR)
-            vis1_rgb = cv2.cvtColor(vis1, cv2.COLOR_BGR2RGB)
-            st.image(vis1_rgb, use_container_width=True)
+        # --- Tab 1: Hold Detection ---
+        with tab1:
+            st.subheader(f"All Holds ({len(hold_dets)})")
+            c1, c2 = st.columns(2)
+            with c1:
+                vis1 = draw_detections(image, hold_dets, COLORS_BGR)
+                st.image(bgr_to_rgb(vis1), use_container_width=True)
+                st.download_button("Download", image_to_png_bytes(vis1),
+                                   "hold_detection.png", "image/png", use_container_width=True)
+            with c2:
+                st.subheader(f"Classification ({len(merged_dets)})")
+                vis2 = draw_detections(image, merged_dets, COLORS_BGR)
+                st.image(bgr_to_rgb(vis2), use_container_width=True)
+                st.download_button("Download", image_to_png_bytes(vis2),
+                                   "classification.png", "image/png", use_container_width=True,
+                                   key="dl_class")
 
-            # Download button
-            buf1 = io.BytesIO()
-            Image.fromarray(vis1_rgb).save(buf1, format="PNG")
-            st.download_button("Download Hold Detection", buf1.getvalue(),
-                               "hold_detection.png", "image/png", use_container_width=True)
+            # Legend
+            legend_cols = st.columns(7)
+            for i, (name, css_color) in enumerate(COLORS_RGB_CSS.items()):
+                count = sum(1 for d in merged_dets if d['class_name'] == name)
+                with legend_cols[i]:
+                    st.markdown(
+                        f"<div style='text-align:center'>"
+                        f"<span style='color:{css_color};font-size:16px'><b>{name}</b></span><br>"
+                        f"<span style='font-size:22px'><b>{count}</b></span></div>",
+                        unsafe_allow_html=True)
 
-        with view_col2:
-            st.subheader(f"Classification ({len(merged_dets)} holds)")
-            vis2 = draw_detections(image, merged_dets, COLORS_BGR)
-            vis2_rgb = cv2.cvtColor(vis2, cv2.COLOR_BGR2RGB)
-            st.image(vis2_rgb, use_container_width=True)
-
-            # Download button
-            buf2 = io.BytesIO()
-            Image.fromarray(vis2_rgb).save(buf2, format="PNG")
-            st.download_button("Download Classification", buf2.getvalue(),
-                               "classification.png", "image/png", use_container_width=True)
-
-        # --- Legend ---
-        st.markdown("---")
-        legend_cols = st.columns(7)
-        for i, (name, css_color) in enumerate(COLORS_RGB_CSS.items()):
-            count = sum(1 for d in merged_dets if d['class_name'] == name)
-            with legend_cols[i]:
-                st.markdown(
-                    f"<div style='text-align:center'>"
-                    f"<span style='color:{css_color}; font-size:18px'><b>{name}</b></span><br>"
-                    f"<span style='font-size:24px'><b>{count}</b></span></div>",
-                    unsafe_allow_html=True
-                )
-
-        # --- Statistics ---
-        if show_info:
-            st.markdown("---")
-            st.subheader("Statistics")
+        # --- Tab 2: Classification Details ---
+        with tab2:
+            st.subheader("Classification Details")
 
             s1, s2, s3, s4 = st.columns(4)
             s1.metric("Total Holds", len(hold_dets))
@@ -350,8 +402,6 @@ if uploaded_file is not None:
             avg_conf = np.mean([d['confidence'] for d in hold_dets]) if hold_dets else 0
             s4.metric("Avg Confidence", f"{avg_conf:.0%}")
 
-            # Detection list by class
-            st.markdown("### Detection List")
             by_class = defaultdict(list)
             for i, det in enumerate(merged_dets, 1):
                 by_class[det['class_name']].append((i, det))
@@ -367,26 +417,187 @@ if uploaded_file is not None:
                             f"| Size: `{x2-x1}x{y2-y1}px`"
                         )
 
+        # --- Tab 3: Color & Routes ---
+        with tab3:
+            from route_aggregator import Route
+
+            route_keys = list(routes_dict.keys())
+            route_labels = [
+                f"Route {i+1}: {routes_dict[k].color} ({routes_dict[k].num_holds} holds)"
+                for i, k in enumerate(route_keys)
+            ]
+
+            # --- Collect unassigned holds ---
+            assigned_hold_ids = set()
+            for route in routes:
+                for hold in route.holds:
+                    assigned_hold_ids.add(tuple(hold.bbox if hasattr(hold, 'bbox') else [0,0,0,0]))
+            unassigned_holds = [d for d in colored_detections if tuple(d.bbox) not in assigned_hold_ids]
+
+            # --- Route Editor (right column, process first so we can update image) ---
+            # Build edited routes from session state
+            edited_routes_dict = {}
+            route_angles = {}
+
+            col_img, col_edit = st.columns([3, 2])
+
+            with col_edit:
+                st.subheader("Color Distribution")
+                color_counts = defaultdict(int)
+                for det in colored_detections:
+                    color_counts[det.color or 'unknown'] += 1
+                for color_name, count in sorted(color_counts.items(), key=lambda x: -x[1]):
+                    st.markdown(f"**{color_name}**: {count} holds")
+
+                st.markdown("---")
+                st.subheader("Route Editor")
+
+                for i, (key, route) in enumerate(routes_dict.items()):
+                    with st.expander(f"Route {i+1}: {route.color} ({route.num_holds} holds)"):
+                        # Wall angle per route
+                        r_angle = st.selectbox(
+                            "Wall angle", list(WALL_ANGLE_OPTIONS.keys()),
+                            index=1, key=f"angle_{i}"
+                        )
+                        route_angles[key] = r_angle
+
+                        # Current holds
+                        st.markdown("**Holds** (uncheck to remove):")
+                        kept_holds = []
+                        for j, hold in enumerate(route.ordered_holds):
+                            gid = hold_id_map.get(tuple(hold.bbox), 0) if hasattr(hold, 'bbox') else 0
+                            name = hold.class_name if hasattr(hold, 'class_name') else '?'
+                            clr = hold.color if hasattr(hold, 'color') else '?'
+                            if st.checkbox(f"#{gid} {name} ({clr})", value=True, key=f"k_{i}_{j}"):
+                                kept_holds.append(hold)
+
+                        # Add unassigned
+                        if unassigned_holds:
+                            add_opts = [
+                                f"#{hold_id_map.get(tuple(u.bbox),0)} {u.class_name} ({u.color or '?'})"
+                                for u in unassigned_holds
+                            ]
+                            adds = st.multiselect("Add holds", add_opts, [], key=f"a_{i}")
+                            for sel in adds:
+                                kept_holds.append(unassigned_holds[add_opts.index(sel)])
+
+                        if kept_holds:
+                            edited_routes_dict[key] = Route(color=route.color, holds=kept_holds)
+
+                        # Difficulty for this route
+                        if kept_holds and len(kept_holds) >= 2:
+                            rs, rf = difficulty_estimator.estimate_from_detections(
+                                kept_holds, (h, w), wall_angle=r_angle
+                            )
+                            rg = GradeMapper.score_to_grade(rs)
+                            st.metric("Difficulty", f"{rg} ({rs:.1f}/10)")
+                        elif kept_holds:
+                            st.info("Need 2+ holds for difficulty")
+
+            # --- Route Image (left column, uses edited routes) ---
+            with col_img:
+                # Route filter
+                show_all = st.checkbox("Show all routes", value=True, key="show_all_routes")
+                if show_all:
+                    display_dict = edited_routes_dict if edited_routes_dict else routes_dict
+                else:
+                    selected = st.multiselect("Select routes", route_labels, [], key="route_sel")
+                    if selected:
+                        sel_idx = [route_labels.index(s) for s in selected]
+                        src = edited_routes_dict if edited_routes_dict else routes_dict
+                        display_dict = {route_keys[i]: src[route_keys[i]] for i in sel_idx if route_keys[i] in src}
+                    else:
+                        display_dict = {}
+
+                # Draw routes + light hold numbers overlay
+                if display_dict:
+                    vis_routes = visualizer.visualize_routes(image, display_dict)
+                else:
+                    vis_routes = image.copy()
+
+                # Overlay light hold numbers
+                for det in colored_detections:
+                    gid = hold_id_map.get(tuple(det.bbox), 0)
+                    cx = (det.bbox[0] + det.bbox[2]) // 2
+                    cy = (det.bbox[1] + det.bbox[3]) // 2
+                    label = str(gid)
+                    sz = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.35, 1)[0]
+                    # Semi-transparent background
+                    cv2.rectangle(vis_routes, (cx-sz[0]//2-2, cy-sz[1]//2-2),
+                                  (cx+sz[0]//2+2, cy+sz[1]//2+2), (0, 0, 0), -1)
+                    cv2.putText(vis_routes, label, (cx-sz[0]//2, cy+sz[1]//2),
+                                cv2.FONT_HERSHEY_SIMPLEX, 0.35, (200, 200, 200), 1)
+
+                st.image(bgr_to_rgb(vis_routes), use_container_width=True)
+                st.download_button("Download Routes", image_to_png_bytes(vis_routes),
+                                   "routes.png", "image/png", use_container_width=True)
+
+        # --- Tab 4: Difficulty ---
+        with tab4:
+            st.subheader("Difficulty Analysis")
+
+            d1, d2, d3 = st.columns(3)
+            d1.metric("Overall Grade", overall_grade)
+            d2.metric("Overall Score", f"{overall_score:.1f} / 10")
+            d3.metric("Routes", len(edited_routes_dict) if edited_routes_dict else len(routes))
+
+            # Per-route difficulty using edited routes and per-route angles
+            src_routes = edited_routes_dict if edited_routes_dict else routes_dict
+            if src_routes:
+                st.markdown("### Per-Route Difficulty")
+                for i, (key, rt) in enumerate(src_routes.items()):
+                    if rt.holds and len(rt.holds) >= 2:
+                        r_angle = route_angles.get(key, 'Vertical (90)')
+                        rs, rf = difficulty_estimator.estimate_from_detections(
+                            rt.holds, (h, w), wall_angle=r_angle
+                        )
+                        rg = GradeMapper.score_to_grade(rs)
+                        with st.expander(f"Route {i+1}: {rt.color} | **{rg}** ({rs:.1f}/10) | {rt.num_holds} holds | {r_angle.split('(')[0].strip()}"):
+                            fc1, fc2, fc3 = st.columns(3)
+                            fc1.markdown(f"Hold Type: **{rf.get('hold_type', 0):.1f}**")
+                            fc2.markdown(f"Size Var: **{rf.get('hold_size_ratio', 0):.1f}**")
+                            fc3.markdown(f"Spacing: **{rf.get('spacing', 0):.1f}**")
+                            fc4, fc5, fc6 = st.columns(3)
+                            fc4.markdown(f"Count: **{rf.get('hold_count', 0):.1f}**")
+                            fc5.markdown(f"Span: **{rf.get('lateral_span', 0):.1f}**")
+                            fc6.markdown(f"Continuity: **{rf.get('continuity', 0):.1f}**")
+                            st.markdown(f"Wall angle: **{r_angle}** (x{rf.get('wall_angle_multiplier', 1):.2f})")
+
+            st.markdown("---")
+            st.markdown("### Scoring Formula & References")
+            st.markdown(DifficultyEstimator.get_formula_text())
+
+            # Export JSON
+            export_data = {
+                'overall': {'score': overall_score, 'grade': overall_grade,
+                            'features': {k: float(v) for k, v in overall_features.items()}},
+                'holds': len(hold_dets),
+                'classified': classified,
+                'detections': [d for d in merged_dets],
+            }
+            st.download_button(
+                "Export Analysis (JSON)",
+                json.dumps(export_data, indent=2, ensure_ascii=False).encode('utf-8'),
+                "rcri_analysis.json", "application/json", use_container_width=True
+            )
+
 else:
     st.info("Upload an image to start detection")
 
     st.markdown("---")
-    st.subheader("Two-Stage Detection Pipeline")
+    st.subheader("Full Analysis Pipeline")
     st.markdown("""
-    - **Stage 1** - Detect all holds using a hold detector trained on 5000+ images
-    - **Stage 2** - Classify each detected hold into specific types
-    - Unclassified holds are marked as **Unknown**
+    1. **Hold Detection** - Detect all holds using models trained on 5000+ images
+    2. **Classification** - Classify each hold (Crimp, Jug, Pinch, Pocket, Sloper, Volume)
+    3. **Color Recognition** - Identify hold colors and group into routes
+    4. **Difficulty Estimation** - Estimate route difficulty (V0-V10 scale)
     """)
 
     st.subheader("Hold Types")
     type_cols = st.columns(7)
     types_info = [
-        ("Crimp", "Small edge grip"),
-        ("Jug", "Large handle"),
-        ("Pinch", "Pinching motion"),
-        ("Pocket", "Hole grip"),
-        ("Sloper", "Sloping surface"),
-        ("Volume", "Large geometric"),
+        ("Crimp", "Small edge"), ("Jug", "Large handle"), ("Pinch", "Pinch grip"),
+        ("Pocket", "Hole grip"), ("Sloper", "Sloping"), ("Volume", "Geometric"),
         ("Unknown", "Unclassified"),
     ]
     for i, (name, desc) in enumerate(types_info):
@@ -394,15 +605,10 @@ else:
         with type_cols[i]:
             st.markdown(
                 f"<div style='text-align:center'>"
-                f"<span style='color:{css}; font-size:16px'><b>{name}</b></span><br>"
+                f"<span style='color:{css};font-size:16px'><b>{name}</b></span><br>"
                 f"<span style='font-size:12px'>{desc}</span></div>",
-                unsafe_allow_html=True
-            )
+                unsafe_allow_html=True)
 
 st.markdown("---")
-st.markdown(
-    "<div style='text-align: center'>"
-    "<p>RCRI Climbing Hold Detection | Columbia University E6792</p>"
-    "</div>",
-    unsafe_allow_html=True
-)
+st.markdown("<div style='text-align:center'><p>RCRI Climbing Hold Detection | Columbia University E6792</p></div>",
+            unsafe_allow_html=True)

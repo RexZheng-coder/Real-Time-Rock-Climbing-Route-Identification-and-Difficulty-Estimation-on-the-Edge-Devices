@@ -55,7 +55,9 @@ class HoldDetector:
         try:
             import onnxruntime as ort
             self.session = ort.InferenceSession(self.model_path)
-            self.input_name = self.session.get_inputs()[0].name
+            input_info = self.session.get_inputs()[0]
+            self.input_name = input_info.name
+            self.input_size = self._infer_input_size(input_info.shape)
             self.output_names = [o.name for o in self.session.get_outputs()]
             print(f" ONNX 模型加载成功: {self.model_path}")
         except ImportError:
@@ -104,6 +106,14 @@ class HoldDetector:
 
         return detections
 
+    @staticmethod
+    def _infer_input_size(input_shape):
+        """Infer square input size from common NCHW ONNX shapes."""
+        for dim in reversed(input_shape):
+            if isinstance(dim, int) and dim > 0:
+                return dim
+        return 416
+
     def _detect_onnx(self, image_path: str, conf_threshold: float) -> List[Detection]:
         """使用 ONNX 模型进行检测"""
         import cv2
@@ -116,11 +126,12 @@ class HoldDetector:
             raise FileNotFoundError(f"Cannot read image: {image_path}")
 
         h_orig, w_orig = image.shape[:2]
-        input_size = 416
+        input_size = getattr(self, 'input_size', 416)
 
         # 预处理
         image_resized = cv2.resize(image, (input_size, input_size))
-        image_norm = image_resized.astype(np.float32) / 255.0
+        image_rgb = cv2.cvtColor(image_resized, cv2.COLOR_BGR2RGB)
+        image_norm = image_rgb.astype(np.float32) / 255.0
         image_chw = np.transpose(image_norm, (2, 0, 1))
         image_batch = np.expand_dims(image_chw, 0)
 

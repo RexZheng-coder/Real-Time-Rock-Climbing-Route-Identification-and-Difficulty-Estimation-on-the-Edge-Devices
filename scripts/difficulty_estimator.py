@@ -1,410 +1,440 @@
 """
-climbing route difficulty estimator
-Based on 5 key features:
-1. Hold count (more holds = easier for beginners)
-2. Vertical spacing (large spacing = harder)
-3. Vertical linearity (deviation from vertical = harder)
-4. Hold density (crowded = harder)
-5. Hold type weights (sloper/pinch = harder than crimp/jug)
+Climbing Route Difficulty Estimator v3
+
+Calibrated scoring formula (0-10 scale):
+  D = w1*type + w2*size + w3*spacing + w4*count + w5*span + w6*continuity
+  D_final = D * wall_angle_multiplier
+
+Key calibration principle:
+  - A typical indoor V0 route (10 jugs, vertical, ~150cm spacing) should score ~1.5
+  - A typical V5 route (6 crimps/slopers, overhang, traversal) should score ~5.5
+  - All sub-scores use RELATIVE metrics (ratios) not absolute pixel values
+
+References:
+  - Dobles (2017) "ML Methods for Climbing Route Classification" Stanford CS229
+  - Phillips et al. (2024) "Addressing grading bias in rock climbing" Frontiers in Sport
+  - RIC Scale (Risk-Intensity-Complexity) used by professional route setters
 """
 
 import numpy as np
-from collections import Counter
 
 
 class GradeMapper:
-    """
-    将难度分数 (0-10) 映射到 V 级分类 (V0-V10)
+    """Map difficulty score (0-10) to V-grade (V0-V10)"""
 
-    基于真实攀岩分级标准：
-    - V0: 初学者 (basic)
-    - V1-V4: 中级 (intermediate)
-    - V5-V6: 进阶 (advanced)
-    - V7-V10: 专业级 (expert)
-
-    映射基于现有数据分布，可根据更多数据更新
-    """
-
-    # 映射规则：difficulty_score -> V_grade
     GRADE_BOUNDARIES = {
-        'V0': (0.0, 2.0),      # 初学者
-        'V1': (2.0, 2.8),      # 容易
-        'V2': (2.8, 3.5),      # 简单
-        'V3': (3.5, 4.2),      # 中等
-        'V4': (4.2, 5.0),      # 困难
-        'V5': (5.0, 6.0),      # 很难
-        'V6': (6.0, 7.0),      # 困难很多
-        'V7': (7.0, 7.8),      # 专业级
-        'V8': (7.8, 8.6),      # 精英级
-        'V9': (8.6, 9.3),      # 大师级
-        'V10': (9.3, 10.0),    # 顶级
+        'V0': (0.0, 2.0),
+        'V1': (2.0, 2.8),
+        'V2': (2.8, 3.5),
+        'V3': (3.5, 4.2),
+        'V4': (4.2, 5.0),
+        'V5': (5.0, 6.0),
+        'V6': (6.0, 7.0),
+        'V7': (7.0, 7.8),
+        'V8': (7.8, 8.6),
+        'V9': (8.6, 9.3),
+        'V10': (9.3, 10.0),
     }
 
     @classmethod
     def score_to_grade(cls, score: float) -> str:
-        """
-        将难度分数转换为 V 级
-
-        Args:
-            score: 难度分数 (0-10)
-
-        Returns:
-            V 级字符串 (V0-V10)
-        """
-        score = max(0.0, min(10.0, score))  # 限制在 0-10 范围
-
+        score = max(0.0, min(10.0, score))
         for grade, (low, high) in cls.GRADE_BOUNDARIES.items():
             if low <= score < high or (grade == 'V10' and score >= high):
                 return grade
-
-        return 'V10'  # 默认返回最高级
+        return 'V10'
 
     @classmethod
     def get_grade_description(cls, grade: str) -> str:
-        """获取 V 级的中文描述"""
         descriptions = {
-            'V0': '初学者 - 基本动作',
-            'V1': '容易 - 简单技巧',
-            'V2': '简单 - 基础组合',
-            'V3': '中等 - 需要力量',
-            'V4': '困难 - 需要技巧',
-            'V5': '很难 - 需要专业技巧',
-            'V6': '困难很多 - 高阶技巧',
-            'V7': '专业级 - 精英水平',
-            'V8': '精英级 - 大师候选',
-            'V9': '大师级 - 顶尖选手',
-            'V10': '顶级 - 世界级',
+            'V0': 'Beginner - basic movements',
+            'V1': 'Easy - simple techniques',
+            'V2': 'Simple - basic combinations',
+            'V3': 'Moderate - requires strength',
+            'V4': 'Difficult - requires technique',
+            'V5': 'Hard - advanced technique',
+            'V6': 'Very hard - expert technique',
+            'V7': 'Pro level - elite',
+            'V8': 'Elite - master candidate',
+            'V9': 'Master - top climbers',
+            'V10': 'World class',
         }
-        return descriptions.get(grade, '未知')
+        return descriptions.get(grade, 'Unknown')
+
+
+# Hold type difficulty on 0-10 scale
+HOLD_TYPE_DIFFICULTY = {
+    'Jug': 1.0,         # Large, easy to grip
+    'Volume': 2.5,      # Large geometric, usually moderate
+    'Crimp': 4.5,       # Small edge, requires finger strength
+    'Pocket': 5.5,      # Finger strength needed
+    'Pinch': 6.5,       # Grip strength needed
+    'Sloper': 8.0,      # Friction-dependent, hardest
+}
+
+_UNKNOWN_DIFFICULTY = np.mean(list(HOLD_TYPE_DIFFICULTY.values()))
+
+# Wall angle multipliers
+WALL_ANGLE_OPTIONS = {
+    'Slab (<90)': 0.75,
+    'Vertical (90)': 1.0,
+    'Slight overhang (100-110)': 1.2,
+    'Overhang (110-130)': 1.4,
+    'Steep overhang (130-150)': 1.7,
+    'Roof (>150)': 2.0,
+}
 
 
 class DifficultyEstimator:
-    """estimate climbing route difficulty from detected holds"""
+    """
+    Estimate climbing route difficulty from detected holds.
 
-    # Hold type difficulty weights (0-10 scale)
-    HOLD_TYPE_WEIGHTS = {
-        "Crimp": 2.0,      # easiest
-        "Jug": 1.5,        # very easy
-        "Pocket": 4.0,     # medium
-        "Pinch": 6.0,      # harder
-        "Sloper": 7.5,     # hardest
+    All sub-scores are calibrated so that:
+    - A typical V0 indoor route scores ~1.5
+    - A typical V5 indoor route scores ~5.5
+    - Scores are relative (ratios between holds), not absolute pixel values
+    """
+
+    DEFAULT_WEIGHTS = {
+        'hold_type': 0.25,       # Hold type is most reliable signal
+        'hold_size_ratio': 0.10, # Relative size variation (not absolute)
+        'spacing': 0.25,         # Key factor: reach distance
+        'hold_count': 0.10,      # Fewer holds per route = harder
+        'lateral_span': 0.15,    # Horizontal traversal
+        'continuity': 0.15,      # Path smoothness
     }
 
-    # Reference: training dataset mAP50 = 0.703 (confident detections)
-    CONFIDENCE_THRESHOLD = 0.3
+    CONFIDENCE_THRESHOLD = 0.1
 
-    def __init__(self):
-        self.feature_weights = {
-            'hold_count': 0.15,
-            'vertical_spacing': 0.25,
-            'vertical_linearity': 0.20,
-            'hold_density': 0.20,
-            'type_difficulty': 0.20,
-        }
+    def __init__(self, weights=None):
+        self.weights = weights or self.DEFAULT_WEIGHTS.copy()
 
     @staticmethod
     def _normalize_detections(detections):
-        """
-        Convert Detection objects to dict format if needed
-
-        Handles both Detection objects and dict formats
-        """
         normalized = []
         for d in detections:
             if hasattr(d, 'to_dict'):
-                # Detection object
                 normalized.append(d.to_dict())
             elif isinstance(d, dict):
-                # Already a dict
                 normalized.append(d)
             else:
-                # Try to access as object attributes
                 normalized.append({
-                    'class_id': getattr(d, 'class_id', d.get('class_id')),
-                    'class_name': getattr(d, 'class_name', d.get('class_name', 'Unknown')),
-                    'confidence': getattr(d, 'confidence', d.get('confidence', d.get('conf', 0))),
-                    'bbox': getattr(d, 'bbox', d.get('bbox')),
+                    'class_name': getattr(d, 'class_name', 'Unknown'),
+                    'confidence': getattr(d, 'confidence', 0),
+                    'bbox': getattr(d, 'bbox', [0, 0, 0, 0]),
                 })
         return normalized
 
-    def estimate_from_detections(self, detections, image_shape):
+    def estimate_from_detections(self, detections, image_shape, wall_angle='Vertical (90)'):
         """
-        estimate difficulty from YOLOv8 detections
-
-        Args:
-            detections: list of dicts or Detection objects with keys:
-                - 'class_id' or .class_id: int (0-4, corresponding to 5 hold types)
-                - 'confidence' or .confidence: float (confidence 0-1)
-                - 'bbox' or .bbox: [x1, y1, x2, y2] (pixel coordinates)
-            image_shape: (height, width)
+        Estimate difficulty from hold detections.
 
         Returns:
-            estimated_difficulty: float (0-10 scale)
-            feature_breakdown: dict of individual features
+            (score, feature_breakdown) where score is 0-10
         """
-
         if not detections or len(detections) < 2:
-            return 0, {"note": "insufficient detections"}
+            return 0.0, {'note': 'insufficient detections'}
 
-        # Convert Detection objects to dicts if needed
-        detections = self._normalize_detections(detections)
+        dets = self._normalize_detections(detections)
+        dets = [d for d in dets if d.get('confidence', 0) >= self.CONFIDENCE_THRESHOLD]
 
-        # filter by confidence threshold
-        detections = [d for d in detections if d.get('confidence', d.get('conf', 0)) >= self.CONFIDENCE_THRESHOLD]
+        if len(dets) < 2:
+            return 0.0, {'note': 'insufficient high-confidence detections'}
 
-        if len(detections) < 2:
-            return 0, {"note": "insufficient high-confidence detections"}
+        h, w = image_shape
 
-        # calculate features
+        # Sort bottom-to-top (bottom of image = start of climb)
+        dets = sorted(dets, key=lambda d: -(d['bbox'][1] + d['bbox'][3]) / 2)
+
         features = {}
+        features['hold_type'] = self._score_hold_types(dets)
+        features['hold_size_ratio'] = self._score_hold_size_ratio(dets)
+        features['spacing'] = self._score_spacing(dets)
+        features['hold_count'] = self._score_hold_count(dets)
+        features['lateral_span'] = self._score_lateral_span(dets)
+        features['continuity'] = self._score_continuity(dets)
 
-        features['hold_count'] = self._estimate_hold_count(detections)
-        features['vertical_spacing'] = self._estimate_vertical_spacing(detections, image_shape)
-        features['vertical_linearity'] = self._estimate_vertical_linearity(detections)
-        features['hold_density'] = self._estimate_hold_density(detections, image_shape)
-        features['type_difficulty'] = self._estimate_type_difficulty(detections)
+        # Weighted sum
+        raw_score = sum(features[k] * self.weights[k] for k in self.weights if k in features)
 
-        # weighted combination
-        difficulty = sum(
-            features[key] * self.feature_weights[key]
-            for key in features
-        )
+        # Apply wall angle
+        angle_mult = WALL_ANGLE_OPTIONS.get(wall_angle, 1.0)
+        final_score = max(0.0, min(10.0, raw_score * angle_mult))
 
-        return difficulty, features
+        features['wall_angle_multiplier'] = angle_mult
+        features['raw_score'] = raw_score
 
-    def _estimate_hold_count(self, detections):
+        return final_score, features
+
+    def _score_hold_types(self, dets):
+        """Average hold type difficulty. Unknown = mean of known types."""
+        scores = []
+        for d in dets:
+            name = d.get('class_name', 'Unknown')
+            scores.append(HOLD_TYPE_DIFFICULTY.get(name, _UNKNOWN_DIFFICULTY))
+        return np.mean(scores)
+
+    def _score_hold_size_ratio(self, dets):
         """
-        feature 1: hold count (more = easier = lower difficulty)
-
-        reference: typical climbing wall has 10-40 holds
-        - < 10 holds: very hard (difficulty +3)
-        - 10-20 holds: medium (difficulty -1 to 0)
-        - 20-30 holds: easier (difficulty -2)
-        - 30+ holds: very easy (difficulty -3)
+        Size VARIATION among holds (not absolute size).
+        Mixed sizes = harder (requires adapting grip).
+        All same size = easier.
         """
-        count = len(detections)
+        areas = []
+        for d in dets:
+            bbox = d['bbox']
+            area = max(1, (bbox[2] - bbox[0]) * (bbox[3] - bbox[1]))
+            areas.append(area)
 
-        # map to difficulty contribution (0-10 scale)
-        if count < 10:
-            return 8.0  # very few holds = harder
-        elif count < 15:
+        if len(areas) < 2:
+            return 3.0
+
+        # Coefficient of variation (std/mean)
+        cv = np.std(areas) / np.mean(areas) if np.mean(areas) > 0 else 0
+
+        # Also: ratio of smallest to largest hold
+        size_ratio = min(areas) / max(areas)
+
+        # Low ratio (big variation) = harder
+        # cv < 0.3 = uniform (score 1-2)
+        # cv 0.3-0.6 = moderate variation (score 3-5)
+        # cv > 0.6 = high variation (score 6-8)
+        score = np.clip(cv * 10, 0, 8)
+
+        # Small holds relative to largest = harder
+        ratio_penalty = np.clip((1 - size_ratio) * 5, 0, 4)
+
+        return min(10, (score + ratio_penalty) / 2)
+
+    def _score_spacing(self, dets):
+        """
+        Spacing between ADJACENT holds along route.
+        Uses spacing relative to AVERAGE HOLD SIZE (not image size).
+        This makes it resolution-independent.
+
+        Ratio = avg_distance / avg_hold_diagonal
+        - ratio < 3 = close together = easy (score 1-2)
+        - ratio 3-6 = moderate reach = medium (score 3-5)
+        - ratio 6-10 = long reach = hard (score 6-8)
+        - ratio > 10 = very far = very hard (score 9-10)
+        """
+        centers = [((d['bbox'][0]+d['bbox'][2])/2, (d['bbox'][1]+d['bbox'][3])/2) for d in dets]
+
+        if len(centers) < 2:
+            return 3.0
+
+        # Average hold diagonal (as size reference)
+        diagonals = []
+        for d in dets:
+            bw = d['bbox'][2] - d['bbox'][0]
+            bh = d['bbox'][3] - d['bbox'][1]
+            diagonals.append((bw**2 + bh**2)**0.5)
+        avg_diagonal = np.mean(diagonals) if diagonals else 50
+
+        # Adjacent distances
+        distances = []
+        for i in range(len(centers) - 1):
+            dx = centers[i+1][0] - centers[i][0]
+            dy = centers[i+1][1] - centers[i][1]
+            distances.append((dx**2 + dy**2)**0.5)
+
+        avg_dist = np.mean(distances)
+        max_dist = np.max(distances)
+
+        # Ratio: distance / hold size
+        avg_ratio = avg_dist / avg_diagonal if avg_diagonal > 0 else 5
+        max_ratio = max_dist / avg_diagonal if avg_diagonal > 0 else 5
+
+        # Map to difficulty
+        # ratio 1 = holds 1 diagonal apart = close (score ~0)
+        # ratio 3 = 3 diagonals apart = moderate reach (score ~3)
+        # ratio 6 = 6 diagonals apart = long reach (score ~6)
+        # ratio 10+ = dyno territory (score ~9)
+        avg_score = np.clip(avg_ratio * 1.0, 0, 9)
+        max_score = np.clip(max_ratio * 0.7, 0, 9)
+
+        return avg_score * 0.7 + max_score * 0.3
+
+    def _score_hold_count(self, dets):
+        """
+        Hold count difficulty.
+        More holds on a route = easier (more options).
+        Uses absolute count, not density.
+
+        > 12 holds = easy (score 1)
+        8-12 = moderate (score 3)
+        5-8 = hard (score 5-6)
+        3-4 = very hard (score 7-8)
+        2 = extreme (score 9)
+        """
+        count = len(dets)
+
+        if count >= 15:
+            return 0.5
+        elif count >= 12:
+            return 1.5
+        elif count >= 9:
+            return 3.0
+        elif count >= 7:
+            return 4.5
+        elif count >= 5:
             return 6.0
-        elif count < 20:
-            return 4.0
-        elif count < 30:
+        elif count >= 4:
+            return 7.5
+        else:
+            return 9.0
+
+    def _score_lateral_span(self, dets):
+        """
+        Horizontal traversal relative to vertical height.
+        Pure vertical route = easy, heavy traversal = harder.
+
+        span_ratio = horizontal_span / vertical_span
+        - ratio < 0.3 = mostly vertical (score 1)
+        - ratio 0.3-0.8 = some traversal (score 3-5)
+        - ratio > 0.8 = heavy traversal (score 6-8)
+        """
+        x_coords = [(d['bbox'][0]+d['bbox'][2])/2 for d in dets]
+        y_coords = [(d['bbox'][1]+d['bbox'][3])/2 for d in dets]
+
+        h_span = max(x_coords) - min(x_coords)
+        v_span = max(y_coords) - min(y_coords)
+
+        if v_span < 1:
+            return 5.0  # Horizontal traverse
+
+        span_ratio = h_span / v_span
+
+        return np.clip(span_ratio * 7, 0, 9)
+
+    def _score_continuity(self, dets):
+        """
+        Path smoothness: how much direction changes between consecutive holds.
+        Smooth path = easier, erratic = harder.
+        """
+        centers = [((d['bbox'][0]+d['bbox'][2])/2, (d['bbox'][1]+d['bbox'][3])/2) for d in dets]
+
+        if len(centers) < 3:
             return 2.0
-        else:
-            return 0.0  # many holds = easier
 
-    def _estimate_vertical_spacing(self, detections, image_shape):
-        """
-        feature 2: vertical spacing between holds
+        angles = []
+        for i in range(len(centers) - 2):
+            v1 = (centers[i+1][0]-centers[i][0], centers[i+1][1]-centers[i][1])
+            v2 = (centers[i+2][0]-centers[i+1][0], centers[i+2][1]-centers[i+1][1])
 
-        larger spacing = harder (longer reaches needed)
-        calculate using y-coordinates (height in image)
-        """
-        height = image_shape[0]
+            mag1 = (v1[0]**2 + v1[1]**2)**0.5
+            mag2 = (v2[0]**2 + v2[1]**2)**0.5
 
-        # get y-coordinates of hold centers
-        y_coords = sorted([
-            ((bbox[1] + bbox[3]) / 2) for bbox in [d['bbox'] for d in detections]
-        ])
+            if mag1 < 1 or mag2 < 1:
+                continue
 
-        if len(y_coords) < 2:
-            return 5.0  # unknown
+            cos_angle = (v1[0]*v2[0] + v1[1]*v2[1]) / (mag1 * mag2)
+            cos_angle = max(-1, min(1, cos_angle))
+            angle = np.arccos(cos_angle) * 180 / np.pi
+            angles.append(angle)
 
-        # calculate spacing between consecutive holds
-        spacings = [y_coords[i+1] - y_coords[i] for i in range(len(y_coords)-1)]
-        avg_spacing = np.mean(spacings)
-        max_spacing = np.max(spacings)
+        if not angles:
+            return 2.0
 
-        # normalize by image height
-        avg_spacing_pct = avg_spacing / height
-        max_spacing_pct = max_spacing / height
+        avg_angle = np.mean(angles)
 
-        # difficulty increases with larger spacing
-        # typical: 5-15% of image height between holds
-        # > 20% = very hard
-        # < 5% = very easy
+        # < 20 degrees = very smooth (score 1)
+        # 20-50 = moderate (score 2-4)
+        # 50-90 = erratic (score 5-7)
+        # > 90 = very erratic (score 8-9)
+        return np.clip(avg_angle / 12.0, 0, 9)
 
-        difficulty_from_avg = min(10, max(0, avg_spacing_pct * 100 - 5))
-        difficulty_from_max = min(10, max(0, max_spacing_pct * 100 - 10))
+    @staticmethod
+    def get_formula_text():
+        return """
+**Difficulty Score Formula (0-10):**
 
-        return (difficulty_from_avg * 0.6 + difficulty_from_max * 0.4)
+```
+raw = 0.25 * hold_type + 0.10 * size_variation + 0.25 * spacing
+    + 0.10 * hold_count + 0.15 * lateral_span + 0.15 * continuity
 
-    def _estimate_vertical_linearity(self, detections):
-        """
-        feature 3: how aligned holds are vertically
+score = clamp(raw * wall_angle_multiplier, 0, 10)
+```
 
-        straight vertical line = easier (less horizontal traversal)
-        deviation from vertical = harder (more technique needed)
-        """
+**Factor Details:**
 
-        # get (x, y) coordinates of hold centers
-        holds = [
-            ((bbox[0] + bbox[2]) / 2, (bbox[1] + bbox[3]) / 2)
-            for bbox in [d['bbox'] for d in detections]
-        ]
+| Factor | Weight | How it works |
+|--------|--------|--------------|
+| Hold Type | 25% | Jug=1, Crimp=4.5, Pocket=5.5, Pinch=6.5, Sloper=8, Unknown=avg(4.7) |
+| Size Variation | 10% | Coefficient of variation of hold sizes (mixed sizes = harder) |
+| Spacing | 25% | Distance between adjacent holds / average hold size (resolution-independent) |
+| Hold Count | 10% | Absolute number of holds (fewer = harder) |
+| Lateral Span | 15% | Horizontal span / vertical span ratio (traversal = harder) |
+| Continuity | 15% | Average direction change between consecutive holds |
+| Wall Angle | mult | Slab=0.75x, Vertical=1.0x, Overhang=1.4x, Roof=2.0x |
 
-        if len(holds) < 2:
-            return 5.0
+**Key design: spacing uses hold-size-relative distance**, not pixel distance,
+so the score is independent of image resolution and camera distance.
 
-        # sort by y (top to bottom)
-        holds = sorted(holds, key=lambda h: h[1])
-
-        # fit line to holds
-        x_coords = np.array([h[0] for h in holds])
-        y_coords = np.array([h[1] for h in holds])
-
-        # polyfit degree 1 = straight line
-        if len(holds) >= 2:
-            coeffs = np.polyfit(y_coords, x_coords, 1)
-            predicted_x = np.polyval(coeffs, y_coords)
-
-            # calculate residuals (deviation from line)
-            residuals = np.abs(x_coords - predicted_x)
-            avg_deviation = np.mean(residuals)
-            max_deviation = np.max(residuals)
-        else:
-            avg_deviation = 0
-            max_deviation = 0
-
-        # difficulty increases with deviation
-        # < 10 px = good alignment (difficulty 0-2)
-        # 10-30 px = moderate (difficulty 3-6)
-        # > 30 px = poor alignment (difficulty 7-10)
-
-        difficulty = min(10, max(0, (avg_deviation + max_deviation) / 8))
-
-        return difficulty
-
-    def _estimate_hold_density(self, detections, image_shape):
-        """
-        feature 4: hold density (crowding)
-
-        crowded holds = harder (requires precision)
-        sparse holds = easier
-        """
-        height, width = image_shape
-        area = height * width
-
-        # get bounding box areas
-        bbox_areas = [
-            (bbox[2] - bbox[0]) * (bbox[3] - bbox[1])
-            for bbox in [d['bbox'] for d in detections]
-        ]
-
-        total_hold_area = sum(bbox_areas)
-        hold_density = total_hold_area / area  # percentage of image covered by holds
-
-        # difficulty increases with density (harder to reach individual holds)
-        # < 1% = sparse (difficulty 0-2)
-        # 1-3% = normal (difficulty 2-4)
-        # > 3% = crowded (difficulty 5-10)
-
-        density_pct = hold_density * 100
-
-        if density_pct < 1:
-            return 1.0  # very sparse
-        elif density_pct < 3:
-            return 3.0  # normal
-        elif density_pct < 5:
-            return 6.0  # crowded
-        else:
-            return 9.0  # very crowded
-
-    def _estimate_type_difficulty(self, detections):
-        """
-        feature 5: hold type difficulty
-
-        average difficulty based on hold type distribution
-        """
-        # Get hold type names - try class_name field first, then map from class_id
-        hold_types = []
-        class_id_map = ["Crimp", "Jug", "Pinch", "Pocket", "Sloper"]
-
-        for d in detections:
-            if 'class_name' in d and d['class_name']:
-                hold_types.append(d['class_name'])
-            else:
-                class_id = d.get('class_id', 0)
-                if 0 <= class_id < len(class_id_map):
-                    hold_types.append(class_id_map[class_id])
-                else:
-                    hold_types.append('Unknown')
-
-        # calculate weighted average difficulty
-        type_difficulties = [
-            self.HOLD_TYPE_WEIGHTS.get(hold_type, 4.0)
-            for hold_type in hold_types
-        ]
-
-        avg_difficulty = np.mean(type_difficulties)
-
-        # normalize to 0-10 scale (weights are already 0-10)
-        return avg_difficulty
-
-    def get_feature_explanation(self, features):
-        """generate human-readable explanation of difficulty estimate"""
-        explanations = []
-
-        hold_count = features.get('hold_count', 0)
-        if hold_count > 7:
-            explanations.append(" very few holds (very hard)")
-        elif hold_count > 4:
-            explanations.append("few holds (harder)")
-        elif hold_count < 1:
-            explanations.append(" many holds (easier)")
-
-        spacing = features.get('vertical_spacing', 5)
-        if spacing > 7:
-            explanations.append(" large vertical spacing (needs long reaches)")
-        elif spacing < 2:
-            explanations.append(" small spacing (shorter reaches)")
-
-        linearity = features.get('vertical_linearity', 5)
-        if linearity > 7:
-            explanations.append(" poor vertical alignment (complex route)")
-        elif linearity < 2:
-            explanations.append(" straight vertical line (direct climbing)")
-
-        density = features.get('hold_density', 3)
-        if density > 7:
-            explanations.append(" crowded holds (requires precision)")
-        elif density < 2:
-            explanations.append(" sparse holds (more comfortable)")
-
-        type_diff = features.get('type_difficulty', 4)
-        if type_diff > 6:
-            explanations.append(" hard holds (sloper/pinch dominant)")
-        elif type_diff < 3:
-            explanations.append(" easy holds (crimp/jug dominant)")
-
-        return explanations
+**References:**
+- Dobles (2017) *ML Methods for Climbing Route Classification*, Stanford CS229
+- Phillips et al. (2024) *Addressing grading bias in rock climbing*, Frontiers in Sport
+- RIC Scale (Risk-Intensity-Complexity) by professional route setters
+"""
 
 
 if __name__ == "__main__":
-    # example usage
     estimator = DifficultyEstimator()
 
-    # mock detections from a climbing wall image
-    mock_detections = [
-        {'class_id': 0, 'conf': 0.85, 'bbox': [100, 50, 150, 100]},   # Crimp
-        {'class_id': 1, 'conf': 0.78, 'bbox': [200, 120, 250, 170]},  # Jug
-        {'class_id': 2, 'conf': 0.72, 'bbox': [150, 200, 200, 250]},  # Pinch
-        {'class_id': 4, 'conf': 0.81, 'bbox': [250, 280, 300, 330]},  # Sloper
+    # Test 1: Easy V0 route - 10 jugs, vertical, close spacing
+    easy = [
+        {'class_name': 'Jug', 'confidence': 0.8, 'bbox': [600, 1600, 680, 1680]},
+        {'class_name': 'Jug', 'confidence': 0.8, 'bbox': [580, 1450, 660, 1530]},
+        {'class_name': 'Jug', 'confidence': 0.8, 'bbox': [620, 1300, 700, 1380]},
+        {'class_name': 'Jug', 'confidence': 0.8, 'bbox': [590, 1150, 670, 1230]},
+        {'class_name': 'Jug', 'confidence': 0.8, 'bbox': [610, 1000, 690, 1080]},
+        {'class_name': 'Jug', 'confidence': 0.8, 'bbox': [630, 850, 710, 930]},
+        {'class_name': 'Jug', 'confidence': 0.8, 'bbox': [600, 700, 680, 780]},
+        {'class_name': 'Jug', 'confidence': 0.8, 'bbox': [620, 550, 700, 630]},
+        {'class_name': 'Jug', 'confidence': 0.8, 'bbox': [610, 400, 690, 480]},
+        {'class_name': 'Jug', 'confidence': 0.8, 'bbox': [600, 250, 680, 330]},
     ]
 
-    image_shape = (480, 640)  # height, width
+    score, feat = estimator.estimate_from_detections(easy, (1707, 1280))
+    grade = GradeMapper.score_to_grade(score)
+    print(f"Easy V0 (10 jugs, vertical): {grade} ({score:.1f}/10) [expected V0-V1]")
+    for k, v in feat.items():
+        print(f"  {k}: {v:.2f}")
 
-    difficulty, features = estimator.estimate_from_detections(mock_detections, image_shape)
+    print()
 
-    print(f" difficulty estimate: {difficulty:.1f}/10.0")
-    print(f"\n feature breakdown:")
-    for feature, value in features.items():
-        print(f"  {feature:20s}: {value:5.2f}")
+    # Test 2: Hard V5-V6 route - 6 slopers/crimps, wide spacing, traverse
+    hard = [
+        {'class_name': 'Sloper', 'confidence': 0.8, 'bbox': [400, 1500, 460, 1560]},
+        {'class_name': 'Crimp', 'confidence': 0.8, 'bbox': [700, 1200, 740, 1240]},
+        {'class_name': 'Pinch', 'confidence': 0.8, 'bbox': [350, 900, 400, 950]},
+        {'class_name': 'Sloper', 'confidence': 0.8, 'bbox': [650, 650, 710, 710]},
+        {'class_name': 'Crimp', 'confidence': 0.8, 'bbox': [500, 400, 540, 440]},
+        {'class_name': 'Sloper', 'confidence': 0.8, 'bbox': [600, 200, 650, 250]},
+    ]
 
-    print(f"\n interpretation:")
-    explanations = estimator.get_feature_explanation(features)
-    for exp in explanations:
-        print(f"  {exp}")
+    score2, feat2 = estimator.estimate_from_detections(hard, (1707, 1280))
+    grade2 = GradeMapper.score_to_grade(score2)
+    print(f"Hard V5 (6 slopers/crimps, traverse): {grade2} ({score2:.1f}/10) [expected V5-V6]")
+    for k, v in feat2.items():
+        print(f"  {k}: {v:.2f}")
+
+    print()
+
+    # Test 3: Medium V3 route - 8 mixed holds
+    medium = [
+        {'class_name': 'Jug', 'confidence': 0.8, 'bbox': [500, 1400, 580, 1480]},
+        {'class_name': 'Crimp', 'confidence': 0.8, 'bbox': [550, 1200, 610, 1260]},
+        {'class_name': 'Jug', 'confidence': 0.8, 'bbox': [480, 1000, 560, 1080]},
+        {'class_name': 'Unknown', 'confidence': 0.8, 'bbox': [520, 850, 580, 910]},
+        {'class_name': 'Pinch', 'confidence': 0.8, 'bbox': [560, 680, 620, 740]},
+        {'class_name': 'Unknown', 'confidence': 0.8, 'bbox': [500, 520, 560, 580]},
+        {'class_name': 'Crimp', 'confidence': 0.8, 'bbox': [540, 370, 600, 430]},
+        {'class_name': 'Jug', 'confidence': 0.8, 'bbox': [510, 220, 590, 300]},
+    ]
+
+    score3, feat3 = estimator.estimate_from_detections(medium, (1707, 1280))
+    grade3 = GradeMapper.score_to_grade(score3)
+    print(f"Medium V3 (8 mixed, some Unknown): {grade3} ({score3:.1f}/10) [expected V2-V4]")
+    for k, v in feat3.items():
+        print(f"  {k}: {v:.2f}")
