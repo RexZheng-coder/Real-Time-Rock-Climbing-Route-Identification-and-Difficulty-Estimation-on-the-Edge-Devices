@@ -1,334 +1,262 @@
 """
-Jetson 专用推理脚本 - 使用 ONNX 直接推理，无需 ultralytics
+Jetson Real-time Inference - YOLOv8 climbing hold detection
 
-用法:
-  python3 jetson_inference.py --camera 0
-  python3 jetson_inference.py --video input.mp4
+Uses ultralytics for inference (handles ONNX/TensorRT properly).
+For best performance on Jetson, export model to TensorRT first:
+
+    from ultralytics import YOLO
+    model = YOLO('weights/best_class_n.pt')
+    model.export(format='engine', imgsz=416, half=True, device=0)
+
+Usage:
+    python3 jetson_inference.py --source 0                    # Webcam
+    python3 jetson_inference.py --source video.mp4            # Video file
+    python3 jetson_inference.py --source video.mp4 --output out.mp4
+    python3 jetson_inference.py --model weights/best_class_n.engine  # TensorRT
 """
 
 import cv2
-import json
+import time
 import argparse
-import numpy as np
-from pathlib import Path
 import sys
+from pathlib import Path
+from collections import Counter
 
-sys.path.insert(0, str(Path(__file__).parent))
+import numpy as np
 
-from color_recognizer import ColorRecognizer
-from image_leveler import ImageLeveler
-from route_aggregator import RouteAggregator
-from difficulty_estimator import DifficultyEstimator, GradeMapper
+ROOT = Path(__file__).parent
+sys.path.insert(0, str(ROOT))
+
+
+CLASS_NAMES = ['Crimp', 'Jug', 'Pinch', 'Pocket', 'Sloper']
+
+# BGR colors for each hold type
+HOLD_COLORS = {
+    'Crimp': (0, 128, 255),
+    'Jug': (255, 128, 0),
+    'Pinch': (0, 0, 255),
+    'Pocket': (0, 200, 0),
+    'Sloper': (255, 0, 180),
+}
 
 
 class JetsonInference:
-    """Jetson 轻量级推理引擎"""
+    """Jetson real-time inference engine using ultralytics YOLO"""
 
-    def __init__(self, onnx_model_path: str = "weights/best.onnx"):
+    def __init__(self, model_path="weights/best_class_n.pt", conf=0.25, imgsz=416,
+                 enable_routes=False, colors_config="config/colors.yaml"):
         """
-        初始化推理引擎
-
         Args:
-            onnx_model_path: ONNX 模型路径
+            model_path: .pt, .onnx, or .engine (TensorRT) file
+            conf: confidence threshold
+            imgsz: input size (416 to match training)
+            enable_routes: whether to run color recognition + route grouping (slower)
+            colors_config: path to colors.yaml (used if enable_routes)
         """
-        print(" 初始化 RCRI Jetson 推理引擎...")
+        from ultralytics import YOLO
 
-        try:
-            import onnxruntime as ort
-            self.session = ort.InferenceSession(onnx_model_path)
-            self.input_name = self.session.get_inputs()[0].name
-            self.output_names = [o.name for o in self.session.get_outputs()]
-            print(f" ONNX 模型加载成功: {onnx_model_path}")
-        except Exception as e:
-            print(f" 错误: {e}")
-            sys.exit(1)
+        print(f"Loading model: {model_path}")
+        self.model = YOLO(model_path)
+        self.conf = conf
+        self.imgsz = imgsz
 
-        self.color_recognizer = ColorRecognizer()
-        self.image_leveler = ImageLeveler(verbose=False)
-        self.route_aggregator = RouteAggregator()
-        self.difficulty_estimator = DifficultyEstimator()
+        # Warmup
+        dummy = np.zeros((imgsz, imgsz, 3), dtype=np.uint8)
+        for _ in range(3):
+            self.model(dummy, imgsz=imgsz, verbose=False)
+        print("Model warmed up")
 
-    def detect_holds(self, image_path: str, conf_threshold: float = 0.3):
-        """
-        使用 ONNX 模型检测把手
+        self.enable_routes = enable_routes
+        if enable_routes:
+            from color_recognizer import ColorRecognizer, Detection
+            from route_aggregator import RouteAggregator
+            from difficulty_estimator import DifficultyEstimator, GradeMapper
 
-        Args:
-            image_path: 图像路径
-            conf_threshold: 置信度阈值
+            self.color_recognizer = ColorRecognizer(colors_config)
+            self.route_aggregator = RouteAggregator(min_holds_per_route=3, max_horizontal_gap=0.35)
+            self.difficulty_estimator = DifficultyEstimator()
+            self.GradeMapper = GradeMapper
+            self.Detection = Detection
+            print("Route analysis enabled")
 
-        Returns:
-            Detection 对象列表
-        """
-        from color_recognizer import Detection
-        import cv2
-
-        image = cv2.imread(image_path)
-        if image is None:
-            return []
-
-        # 预处理
-        input_size = 416
-        image_resized = cv2.resize(image, (input_size, input_size))
-        image_normalized = image_resized.astype(np.float32) / 255.0
-        image_chw = np.transpose(image_normalized, (2, 0, 1))
-        image_batch = np.expand_dims(image_chw, axis=0)
-
-        # 推理
-        try:
-            outputs = self.session.run(self.output_names, {self.input_name: image_batch})
-            predictions = outputs[0][0]  # [N, 85]
-        except Exception as e:
-            print(f" 推理失败: {e}")
-            return []
-
-        # 解析预测
-        h_orig, w_orig = image.shape[:2]
-        scale_x = w_orig / input_size
-        scale_y = h_orig / input_size
-
-        class_names = ['Crimp', 'Jug', 'Pinch', 'Pocket', 'Sloper']
+    def detect(self, frame):
+        """Run detection on a single frame. Returns list of dicts."""
+        results = self.model(frame, conf=self.conf, imgsz=self.imgsz, verbose=False)
         detections = []
-
-        for pred in predictions:
-            objectness = pred[4]
-            if objectness < conf_threshold:
-                continue
-
-            class_probs = pred[5:]
-            if len(class_probs) == 0:
-                continue
-            class_id = int(np.argmax(class_probs))
-            class_conf = float(class_probs[class_id])
-
-            if class_conf < conf_threshold:
-                continue
-
-            # 获取边界框 - 可能需要缩放
-            x_center, y_center, w, h = pred[:4]
-
-            # 如果坐标在 0-416 范围内，需要缩放到原始尺寸
-            if max(x_center, y_center, w, h) < 500:
-                x_center *= scale_x
-                y_center *= scale_y
-                w *= scale_x
-                h *= scale_y
-
-            x1 = int((x_center - w/2))
-            y1 = int((y_center - h/2))
-            x2 = int((x_center + w/2))
-            y2 = int((y_center + h/2))
-
-            # 确保在图像范围内
-            x1 = max(0, min(x1, w_orig))
-            y1 = max(0, min(y1, h_orig))
-            x2 = max(0, min(x2, w_orig))
-            y2 = max(0, min(y2, h_orig))
-
-            detection = Detection(
-                class_id=class_id,
-                class_name=class_names[class_id] if class_id < len(class_names) else f"Class_{class_id}",
-                confidence=float(objectness * class_conf),
-                bbox=[x1, y1, x2, y2]
-            )
-            detections.append(detection)
-
+        for box in results[0].boxes:
+            x1, y1, x2, y2 = box.xyxy[0].cpu().numpy().astype(int)
+            cls_id = int(box.cls)
+            name = CLASS_NAMES[cls_id] if cls_id < len(CLASS_NAMES) else f'Class_{cls_id}'
+            detections.append({
+                'bbox': [int(x1), int(y1), int(x2), int(y2)],
+                'confidence': float(box.conf),
+                'class_id': cls_id,
+                'class_name': name,
+            })
         return detections
 
-    def process_frame(self, frame: np.ndarray) -> dict:
-        """处理单帧图像"""
-        import cv2
+    def analyze_routes(self, frame, detections):
+        """Run color recognition + route grouping + difficulty estimation."""
+        if not self.enable_routes or not detections:
+            return []
 
-        # 临时保存
-        temp_path = "/tmp/rcri_frame.jpg"
-        cv2.imwrite(temp_path, frame)
-
-        # 检测把手
-        detections = self.detect_holds(temp_path)
-        if not detections:
-            return {'status': 'no_detections', 'routes': {}, 'summary': {}}
-
-        # 图像倾斜检查
-        levelness = self.image_leveler.check_horizontality(detections)
-        if not levelness['is_level']:
-            detections = self.image_leveler.correct_detections(
-                detections, frame.shape[:2], levelness['tilt_angle']
-            )
-
-        # 颜色识别
-        detections_colored = self.color_recognizer.recognize(frame, detections)
-
-        # 路线分组
-        routes = self.route_aggregator.group_by_color(detections_colored)
-
-        if not routes:
-            return {'status': 'no_routes', 'routes': {}, 'summary': {}}
-
-        # 难度估计
-        result = {
-            'status': 'success',
-            'routes': {},
-            'summary': {}
-        }
-
-        for color, route in routes.items():
-            route_dicts = [h.to_dict() for h in route.holds]
-            difficulty, features = self.difficulty_estimator.estimate_from_detections(
-                route_dicts, frame.shape
-            )
-
-            v_grade = GradeMapper.score_to_grade(difficulty)
-            result['routes'][color] = {
-                'color': color,
-                'num_holds': route.num_holds,
-                'difficulty_score': float(difficulty),
-                'v_grade': v_grade,
-            }
-
-        # 汇总
-        if result['routes']:
-            difficulties = [r['difficulty_score'] for r in result['routes'].values()]
-            result['summary'] = {
-                'num_routes': len(result['routes']),
-                'total_holds': sum(r['num_holds'] for r in result['routes'].values()),
-                'grade_range': f"{min([r['v_grade'] for r in result['routes'].values()])} - {max([r['v_grade'] for r in result['routes'].values()])}",
-                'avg_difficulty': float(np.mean(difficulties))
-            }
-
-        return result
-
-    def draw_results(self, frame: np.ndarray, result: dict) -> np.ndarray:
-        """在图像上绘制结果"""
-        import cv2
-
-        frame_vis = frame.copy()
         h, w = frame.shape[:2]
+        det_objs = [
+            self.Detection(d['class_id'], d['class_name'], d['confidence'], d['bbox'])
+            for d in detections
+        ]
+        colored = self.color_recognizer.recognize(frame, det_objs)
+        routes = self.route_aggregator.group_by_color(colored, image_width=w)
 
-        if result['status'] == 'success':
-            # 绘制标题
-            cv2.putText(
-                frame_vis,
-                "RCRI Route Analysis",
-                (10, 30),
-                cv2.FONT_HERSHEY_SIMPLEX,
-                0.8,
-                (0, 255, 0),
-                2
-            )
+        results = []
+        for key, rt in routes.items():
+            if len(rt.holds) >= 2:
+                score, _ = self.difficulty_estimator.estimate_from_detections(rt.holds, (h, w))
+                grade = self.GradeMapper.score_to_grade(score)
+                results.append({
+                    'color': rt.color,
+                    'holds': rt.num_holds,
+                    'score': score,
+                    'grade': grade,
+                })
+        return results
 
-            # 绘制汇总信息
-            summary = result['summary']
-            y_offset = 70
-            info_list = [
-                f"Routes: {summary.get('num_routes', 0)}",
-                f"Holds: {summary.get('total_holds', 0)}",
-                f"Grade: {summary.get('grade_range', 'N/A')}",
-            ]
+    def draw_frame(self, frame, detections, routes_info=None, fps=0):
+        """Draw detections and overlay info."""
+        vis = frame.copy()
 
-            for text in info_list:
-                cv2.putText(
-                    frame_vis, text, (10, y_offset),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 1
-                )
-                y_offset += 25
+        # Draw detection boxes
+        for det in detections:
+            x1, y1, x2, y2 = det['bbox']
+            color = HOLD_COLORS.get(det['class_name'], (0, 255, 0))
+            cv2.rectangle(vis, (x1, y1), (x2, y2), color, 2)
+            label = f"{det['class_name']} {det['confidence']:.0%}"
+            sz = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.4, 1)[0]
+            cv2.rectangle(vis, (x1, y1 - sz[1] - 5), (x1 + sz[0] + 3, y1), color, -1)
+            cv2.putText(vis, label, (x1 + 2, y1 - 3), cv2.FONT_HERSHEY_SIMPLEX, 0.4, (255, 255, 255), 1)
 
-            # 绘制路线信息
-            y_offset += 10
-            for color, route in result['routes'].items():
-                text = f"{color}: {route['num_holds']}H, {route['difficulty_score']:.1f} ({route['v_grade']})"
-                cv2.putText(
-                    frame_vis, text, (10, y_offset),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 255), 1
-                )
-                y_offset += 20
+        # Top-left stats panel
+        counts = Counter(d['class_name'] for d in detections)
+        panel_lines = [f"FPS: {fps:.1f}  Holds: {len(detections)}"]
+        for name in CLASS_NAMES:
+            c = counts.get(name, 0)
+            if c > 0:
+                panel_lines.append(f"  {name}: {c}")
+        if routes_info:
+            panel_lines.append(f"Routes: {len(routes_info)}")
+            for ri, rt in enumerate(routes_info):
+                panel_lines.append(f"  R{ri+1} {rt['color']}: {rt['grade']} ({rt['score']:.1f})")
 
-        else:
-            cv2.putText(
-                frame_vis,
-                f"Status: {result['status']}",
-                (10, 30),
-                cv2.FONT_HERSHEY_SIMPLEX,
-                0.7,
-                (0, 0, 255),
-                2
-            )
+        panel_h = 12 + len(panel_lines) * 18
+        cv2.rectangle(vis, (0, 0), (260, panel_h), (0, 0, 0), -1)
+        for i, line in enumerate(panel_lines):
+            cv2.putText(vis, line, (8, 18 + i * 18), cv2.FONT_HERSHEY_SIMPLEX, 0.4, (0, 255, 0), 1)
 
-        return frame_vis
+        return vis
 
-    def run_camera(self, camera_id: int = 0, output_path: str = None):
-        """运行摄像头实时推理"""
-        import cv2
-        import os
-
-        print(f"\n打开摄像头 {camera_id}...")
-        cap = cv2.VideoCapture(camera_id)
-
+    def run(self, source, output_path=None, display=True, max_frames=None):
+        """Run inference on video source (camera index, video file, or stream)."""
+        cap = cv2.VideoCapture(int(source) if str(source).isdigit() else source)
         if not cap.isOpened():
-            print(f"无法打开摄像头")
+            print(f"Cannot open source: {source}")
             return
 
-        print(f"摄像头已打开\n")
+        fps_in = cap.get(cv2.CAP_PROP_FPS) or 30
+        w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+        h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+        print(f"Source: {source}, {w}x{h} @ {fps_in:.0f}fps")
 
-        # 获取视频信息
-        fps = cap.get(cv2.CAP_PROP_FPS) or 30
-        width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
-        height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
-
-        # 创建视频写入器（如果需要保存）
         writer = None
         if output_path:
-            os.makedirs(os.path.dirname(output_path) or ".", exist_ok=True)
-            fourcc = cv2.VideoWriter_fourcc(*'mp4v')
-            writer = cv2.VideoWriter(output_path, fourcc, fps, (width, height))
+            Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+            writer = cv2.VideoWriter(output_path, cv2.VideoWriter_fourcc(*'mp4v'),
+                                     fps_in, (w, h))
+            print(f"Saving to: {output_path}")
 
         frame_count = 0
-        has_display = True
+        fps_history = []
+        has_display = display
 
-        while True:
-            ret, frame = cap.read()
-            if not ret:
-                break
+        try:
+            while True:
+                ret, frame = cap.read()
+                if not ret:
+                    break
 
-            # 处理帧
-            result = self.process_frame(frame)
-            frame_vis = self.draw_results(frame, result)
+                t0 = time.time()
+                detections = self.detect(frame)
+                routes_info = self.analyze_routes(frame, detections) if self.enable_routes else None
+                dt = time.time() - t0
+                cur_fps = 1.0 / max(dt, 1e-3)
+                fps_history.append(cur_fps)
+                avg_fps = np.mean(fps_history[-30:])
 
-            # 保存到视频
+                vis = self.draw_frame(frame, detections, routes_info, fps=avg_fps)
+
+                if writer:
+                    writer.write(vis)
+
+                if has_display:
+                    try:
+                        cv2.imshow("RCRI Jetson Inference", vis)
+                        if cv2.waitKey(1) & 0xFF == ord('q'):
+                            break
+                    except cv2.error:
+                        has_display = False
+                        print("No display available, saving to file only")
+
+                frame_count += 1
+                if frame_count % 30 == 0:
+                    print(f"  Frame {frame_count}, avg FPS: {avg_fps:.1f}")
+
+                if max_frames and frame_count >= max_frames:
+                    break
+
+        finally:
+            cap.release()
             if writer:
-                writer.write(frame_vis)
-
-            # 尝试显示（如果有display）
+                writer.release()
             if has_display:
-                try:
-                    cv2.imshow("RCRI Jetson Inference", frame_vis)
-                    if cv2.waitKey(1) & 0xFF == ord('q'):
-                        break
-                except cv2.error:
-                    has_display = False
-                    print("无图形界面，仅保存结果到文件")
+                cv2.destroyAllWindows()
 
-            frame_count += 1
-            if frame_count % 10 == 0:
-                print(f"已处理 {frame_count} 帧")
-
-        cap.release()
-        if writer:
-            writer.release()
-            print(f"视频已保存: {output_path}")
-        if has_display:
-            cv2.destroyAllWindows()
-        print(f"推理完成，共处理 {frame_count} 帧")
+        if fps_history:
+            print(f"\nDone. {frame_count} frames, avg FPS: {np.mean(fps_history):.1f}, "
+                  f"avg latency: {1000/np.mean(fps_history):.1f}ms")
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Jetson 实时推理")
-    parser.add_argument('--camera', type=int, default=0, help='摄像头 ID')
-    parser.add_argument('--model', type=str, default='weights/best.onnx', help='ONNX 模型路径')
-    parser.add_argument('--output', type=str, default='outputs/camera_output.mp4', help='输出视频路径')
+    parser = argparse.ArgumentParser(description="RCRI Jetson real-time inference")
+    parser.add_argument('--source', type=str, default='0',
+                        help='Camera ID (0,1,...) or video file path')
+    parser.add_argument('--model', type=str, default='weights/best_class_n.pt',
+                        help='Model path (.pt, .onnx, or .engine for TensorRT)')
+    parser.add_argument('--output', type=str, default=None,
+                        help='Output video path (optional)')
+    parser.add_argument('--conf', type=float, default=0.25,
+                        help='Confidence threshold')
+    parser.add_argument('--imgsz', type=int, default=416,
+                        help='Input size')
+    parser.add_argument('--routes', action='store_true',
+                        help='Enable color recognition + route grouping (slower)')
+    parser.add_argument('--no-display', action='store_true',
+                        help='Disable display (headless)')
+    parser.add_argument('--max-frames', type=int, default=None,
+                        help='Stop after N frames')
 
     args = parser.parse_args()
 
-    inference = JetsonInference(args.model)
-    inference.run_camera(args.camera, output_path=args.output)
+    engine = JetsonInference(
+        model_path=args.model,
+        conf=args.conf,
+        imgsz=args.imgsz,
+        enable_routes=args.routes,
+    )
+    engine.run(
+        source=args.source,
+        output_path=args.output,
+        display=not args.no_display,
+        max_frames=args.max_frames,
+    )
 
 
 if __name__ == "__main__":

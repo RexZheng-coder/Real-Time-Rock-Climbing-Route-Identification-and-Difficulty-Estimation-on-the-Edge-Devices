@@ -1,21 +1,21 @@
 #!/usr/bin/env python3
 """
-阶段1：训练通用Hold检测器（1类：Hold）
-使用 images_mixed_backup 全部数据，所有岩点统一为 Hold
-训练 YOLOv8n/s/m 三个模型，各100 epochs
+Stage 1: Train generic Hold detector (1 class: Hold)
+Uses all data from images_mixed_backup, unified to single Hold class
+Trains YOLOv8n/s/m models for 100 epochs each
 """
 
 from ultralytics import YOLO
 import sys
 
 def train_hold_detector(model_size='n'):
-    """训练Hold检测器"""
+    """Train Hold detector"""
 
     model_name = f'yolov8{model_size}'
     run_name = f'train_hold_{model_size}'
 
     print(f"\n{'='*70}")
-    print(f"阶段1：训练 {model_name} Hold检测器")
+    print(f"Stage 1: Training {model_name} Hold Detector")
     print(f"{'='*70}")
 
     model = YOLO(f'{model_name}.pt')
@@ -49,7 +49,7 @@ def train_hold_detector(model_size='n'):
     )
 
     print(f"\n{'='*70}")
-    print(f"{model_name} 训练完成！")
+    print(f"{model_name} training complete!")
     print(f"{'='*70}")
 
     metrics = model.val()

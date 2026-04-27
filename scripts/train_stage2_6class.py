@@ -1,21 +1,21 @@
 #!/usr/bin/env python3
 """
-阶段2：训练6类分类器（Crimp, Jug, Pinch, Pocket, Sloper, Volume）
-使用原始5类数据 + mixed中的Volume数据
-训练 YOLOv8n/s/m 三个模型，各100 epochs
+Stage 2: Train 6-class classifier (Crimp, Jug, Pinch, Pocket, Sloper, Volume)
+Uses original 5-class data + Volume data from mixed dataset
+Trains YOLOv8n/s/m models for 100 epochs each
 """
 
 from ultralytics import YOLO
 import sys
 
 def train_6class(model_size='n'):
-    """训练6类分类器"""
+    """Train 6-class classifier"""
 
     model_name = f'yolov8{model_size}'
     run_name = f'train_6class_{model_size}'
 
     print(f"\n{'='*70}")
-    print(f"阶段2：训练 {model_name} 6类分类器")
+    print(f"Stage 2: Training {model_name} 6-class classifier")
     print(f"{'='*70}")
 
     model = YOLO(f'{model_name}.pt')
@@ -49,7 +49,7 @@ def train_6class(model_size='n'):
     )
 
     print(f"\n{'='*70}")
-    print(f"{model_name} 训练完成！")
+    print(f"{model_name} training complete!")
     print(f"{'='*70}")
 
     metrics = model.val()
