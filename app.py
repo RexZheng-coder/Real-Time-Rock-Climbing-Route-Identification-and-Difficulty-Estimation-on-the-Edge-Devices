@@ -65,6 +65,19 @@ class_model_paths = {
     "Accurate (YOLOv8m)": "weights/best_class_m.pt",
 }
 
+volume_choice = st.sidebar.selectbox(
+    "Volume Detector (Stage 3)",
+    options=["None", "Fast (YOLOv8n)", "Balanced (YOLOv8s)"],
+    index=0,
+    help="Optional volume detector (separate model)"
+)
+
+volume_model_paths = {
+    "None": None,
+    "Fast (YOLOv8n)": "weights/best_volume_n.pt",
+    "Balanced (YOLOv8s)": "weights/best_volume_s.pt",
+}
+
 # Resolve with fallbacks
 hold_model_path = hold_model_paths[model_choice]
 if not Path(hold_model_path).exists():
@@ -83,6 +96,10 @@ if not Path(class_model_path).exists():
             break
     else:
         class_model_path = None
+
+volume_model_path = volume_model_paths.get(volume_choice)
+if volume_model_path and not Path(volume_model_path).exists():
+    volume_model_path = None
 
 st.sidebar.markdown("---")
 st.sidebar.header("Detection")
@@ -113,6 +130,10 @@ if class_model_path and Path(class_model_path).exists():
     st.sidebar.success(f"Class: {Path(class_model_path).name}")
 else:
     st.sidebar.error("Classification model not found")
+if volume_model_path:
+    st.sidebar.success(f"Volume: {Path(volume_model_path).name}")
+else:
+    st.sidebar.info("Volume detector: disabled")
 
 # ============================================================
 # Constants & Helpers
@@ -244,10 +265,38 @@ if uploaded_file is not None:
                 })
 
         # ==================================================
-        # Merge: classify hold detections
+        # Stage 3: Volume Detection (optional)
+        # ==================================================
+        volume_dets = []
+        if volume_model_path and Path(volume_model_path).exists():
+            volume_model = load_model(volume_model_path)
+            results = volume_model(temp_path, conf=conf_threshold, imgsz=416, verbose=False)
+            for box in results[0].boxes:
+                x1, y1, x2, y2 = box.xyxy[0].cpu().numpy().astype(int)
+                cls_id = int(box.cls)
+                # Volume model classes: 0=Hold, 1=Volume - only keep Volume detections
+                if cls_id == 1:
+                    volume_dets.append({
+                        'bbox': [int(x1), int(y1), int(x2), int(y2)],
+                        'confidence': float(box.conf),
+                        'class_name': 'Volume',
+                    })
+
+        # ==================================================
+        # Merge: combine classification + volume detection
         # ==================================================
         merged_dets = []
         for hdet in hold_dets:
+            # First check if it matches a Volume detection
+            best_vol_iou = 0
+            best_vol = None
+            for vdet in volume_dets:
+                iou = compute_iou(hdet['bbox'], vdet['bbox'])
+                if iou > best_vol_iou:
+                    best_vol_iou = iou
+                    best_vol = vdet
+
+            # Then check 5-class classification
             best_iou = 0
             best_cdet = None
             for cdet in class_dets:
@@ -256,7 +305,14 @@ if uploaded_file is not None:
                     best_iou = iou
                     best_cdet = cdet
 
-            if best_iou >= iou_threshold and best_cdet is not None:
+            # Priority: Volume > Classification > Unknown
+            if best_vol_iou >= iou_threshold and best_vol is not None:
+                merged_dets.append({
+                    'bbox': hdet['bbox'],
+                    'confidence': best_vol['confidence'],
+                    'class_name': 'Volume',
+                })
+            elif best_iou >= iou_threshold and best_cdet is not None:
                 merged_dets.append({
                     'bbox': hdet['bbox'],
                     'confidence': best_cdet['confidence'],
