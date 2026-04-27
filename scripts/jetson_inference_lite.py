@@ -1,0 +1,308 @@
+"""
+Lightweight Jetson inference - ONNX only, no ultralytics/torch needed
+
+Works with YOLOv8 ONNX models exported via:
+    model.export(format='onnx', imgsz=416)
+
+Usage:
+    python3 jetson_inference_lite.py --source 0
+    python3 jetson_inference_lite.py --source video.mp4 --output out.mp4
+    python3 jetson_inference_lite.py --source image.jpg --output result.jpg
+"""
+
+import cv2
+import time
+import argparse
+import sys
+from pathlib import Path
+from collections import Counter
+
+import numpy as np
+import onnxruntime as ort
+
+
+CLASS_NAMES = ['Crimp', 'Jug', 'Pinch', 'Pocket', 'Sloper']
+
+HOLD_COLORS = {
+    'Crimp': (0, 128, 255),
+    'Jug': (255, 128, 0),
+    'Pinch': (0, 0, 255),
+    'Pocket': (0, 200, 0),
+    'Sloper': (255, 0, 180),
+}
+
+
+def letterbox(img, new_size=416, color=(114, 114, 114)):
+    """Resize image with aspect ratio preserved (YOLOv8 style)."""
+    h, w = img.shape[:2]
+    r = min(new_size / h, new_size / w)
+    new_h, new_w = int(round(h * r)), int(round(w * r))
+    pad_h = (new_size - new_h) // 2
+    pad_w = (new_size - new_w) // 2
+
+    resized = cv2.resize(img, (new_w, new_h))
+    padded = np.full((new_size, new_size, 3), color, dtype=np.uint8)
+    padded[pad_h:pad_h + new_h, pad_w:pad_w + new_w] = resized
+
+    return padded, r, (pad_w, pad_h)
+
+
+def nms(boxes, scores, iou_threshold=0.45):
+    """Non-Maximum Suppression. boxes: [N,4] xyxy, scores: [N]"""
+    if len(boxes) == 0:
+        return []
+
+    x1 = boxes[:, 0]
+    y1 = boxes[:, 1]
+    x2 = boxes[:, 2]
+    y2 = boxes[:, 3]
+    areas = (x2 - x1) * (y2 - y1)
+
+    order = scores.argsort()[::-1]
+    keep = []
+
+    while order.size > 0:
+        i = order[0]
+        keep.append(int(i))
+
+        if order.size == 1:
+            break
+
+        xx1 = np.maximum(x1[i], x1[order[1:]])
+        yy1 = np.maximum(y1[i], y1[order[1:]])
+        xx2 = np.minimum(x2[i], x2[order[1:]])
+        yy2 = np.minimum(y2[i], y2[order[1:]])
+
+        w = np.maximum(0.0, xx2 - xx1)
+        h = np.maximum(0.0, yy2 - yy1)
+        inter = w * h
+        iou = inter / (areas[i] + areas[order[1:]] - inter + 1e-9)
+
+        inds = np.where(iou <= iou_threshold)[0]
+        order = order[inds + 1]
+
+    return keep
+
+
+def postprocess_yolov8(output, orig_shape, scale, pad, conf_threshold=0.25, iou_threshold=0.45):
+    """
+    YOLOv8 ONNX postprocess.
+    output: numpy array [1, 4+nc, N]  (e.g. [1, 9, 3549] for 5 classes)
+    Returns list of detections with bbox in original image coords.
+    """
+    pred = output[0]  # [4+nc, N]
+    pred = pred.T     # [N, 4+nc]
+
+    # Class confidence = max class probability (no objectness in YOLOv8)
+    box_xywh = pred[:, :4]      # cx, cy, w, h
+    class_probs = pred[:, 4:]    # [N, nc]
+    class_ids = class_probs.argmax(axis=1)
+    confidences = class_probs.max(axis=1)
+
+    # Filter by confidence
+    mask = confidences >= conf_threshold
+    box_xywh = box_xywh[mask]
+    class_ids = class_ids[mask]
+    confidences = confidences[mask]
+
+    if len(box_xywh) == 0:
+        return []
+
+    # xywh -> xyxy
+    boxes = np.zeros_like(box_xywh)
+    boxes[:, 0] = box_xywh[:, 0] - box_xywh[:, 2] / 2
+    boxes[:, 1] = box_xywh[:, 1] - box_xywh[:, 3] / 2
+    boxes[:, 2] = box_xywh[:, 0] + box_xywh[:, 2] / 2
+    boxes[:, 3] = box_xywh[:, 1] + box_xywh[:, 3] / 2
+
+    # NMS
+    keep = nms(boxes, confidences, iou_threshold)
+    boxes = boxes[keep]
+    class_ids = class_ids[keep]
+    confidences = confidences[keep]
+
+    # Undo letterbox: subtract padding, divide by scale
+    pad_w, pad_h = pad
+    boxes[:, [0, 2]] = (boxes[:, [0, 2]] - pad_w) / scale
+    boxes[:, [1, 3]] = (boxes[:, [1, 3]] - pad_h) / scale
+
+    h_orig, w_orig = orig_shape
+    boxes[:, [0, 2]] = boxes[:, [0, 2]].clip(0, w_orig)
+    boxes[:, [1, 3]] = boxes[:, [1, 3]].clip(0, h_orig)
+
+    detections = []
+    for box, cls_id, conf in zip(boxes, class_ids, confidences):
+        x1, y1, x2, y2 = box.astype(int)
+        name = CLASS_NAMES[cls_id] if cls_id < len(CLASS_NAMES) else f'Class_{cls_id}'
+        detections.append({
+            'bbox': [int(x1), int(y1), int(x2), int(y2)],
+            'confidence': float(conf),
+            'class_id': int(cls_id),
+            'class_name': name,
+        })
+
+    return detections
+
+
+class LiteInference:
+    """Lightweight ONNX-only inference for Jetson."""
+
+    def __init__(self, model_path="weights/best.onnx", conf=0.25, imgsz=416):
+        print(f"Loading ONNX model: {model_path}")
+        self.session = ort.InferenceSession(model_path)
+        self.input_name = self.session.get_inputs()[0].name
+        self.output_names = [o.name for o in self.session.get_outputs()]
+
+        # Infer input size
+        input_shape = self.session.get_inputs()[0].shape
+        for dim in reversed(input_shape):
+            if isinstance(dim, int) and dim > 0:
+                imgsz = dim
+                break
+        self.imgsz = imgsz
+        self.conf = conf
+
+        # Warmup
+        dummy = np.zeros((1, 3, imgsz, imgsz), dtype=np.float32)
+        for _ in range(3):
+            self.session.run(self.output_names, {self.input_name: dummy})
+        print(f"Model loaded, input size: {imgsz}")
+
+    def detect(self, frame):
+        """Run detection on a single BGR frame."""
+        # Letterbox preprocessing
+        img, scale, pad = letterbox(frame, self.imgsz)
+        img_rgb = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
+        img_norm = img_rgb.astype(np.float32) / 255.0
+        img_chw = np.transpose(img_norm, (2, 0, 1))[np.newaxis, ...]
+
+        # Inference
+        output = self.session.run(self.output_names, {self.input_name: img_chw})[0]
+
+        # Postprocess
+        return postprocess_yolov8(output, frame.shape[:2], scale, pad, self.conf)
+
+    def draw(self, frame, detections, fps=0):
+        vis = frame.copy()
+        for det in detections:
+            x1, y1, x2, y2 = det['bbox']
+            color = HOLD_COLORS.get(det['class_name'], (0, 255, 0))
+            cv2.rectangle(vis, (x1, y1), (x2, y2), color, 2)
+            label = f"{det['class_name']} {det['confidence']:.0%}"
+            sz = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.4, 1)[0]
+            cv2.rectangle(vis, (x1, y1 - sz[1] - 5), (x1 + sz[0] + 3, y1), color, -1)
+            cv2.putText(vis, label, (x1 + 2, y1 - 3), cv2.FONT_HERSHEY_SIMPLEX,
+                        0.4, (255, 255, 255), 1)
+
+        # Stats panel
+        counts = Counter(d['class_name'] for d in detections)
+        lines = [f"FPS: {fps:.1f}  Holds: {len(detections)}"]
+        for n in CLASS_NAMES:
+            c = counts.get(n, 0)
+            if c > 0:
+                lines.append(f"  {n}: {c}")
+
+        panel_h = 12 + len(lines) * 18
+        cv2.rectangle(vis, (0, 0), (220, panel_h), (0, 0, 0), -1)
+        for i, line in enumerate(lines):
+            cv2.putText(vis, line, (8, 18 + i * 18),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.4, (0, 255, 0), 1)
+        return vis
+
+    def run(self, source, output_path=None, display=True, max_frames=None):
+        """Run on camera (int) or video file (path)."""
+        # Single image case
+        if str(source).lower().endswith(('.jpg', '.jpeg', '.png', '.bmp')):
+            img = cv2.imread(source)
+            if img is None:
+                print(f"Cannot read: {source}")
+                return
+            t0 = time.time()
+            dets = self.detect(img)
+            dt = time.time() - t0
+            vis = self.draw(img, dets, fps=1.0 / dt)
+            if output_path:
+                cv2.imwrite(output_path, vis)
+                print(f"Saved: {output_path}")
+            print(f"Detections: {len(dets)}, latency: {dt*1000:.1f}ms")
+            return
+
+        # Video / camera
+        cap = cv2.VideoCapture(int(source) if str(source).isdigit() else source)
+        if not cap.isOpened():
+            print(f"Cannot open: {source}")
+            return
+
+        fps_in = cap.get(cv2.CAP_PROP_FPS) or 30
+        w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+        h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+        print(f"Source: {source}, {w}x{h} @ {fps_in:.0f}fps")
+
+        writer = None
+        if output_path:
+            writer = cv2.VideoWriter(output_path, cv2.VideoWriter_fourcc(*'mp4v'),
+                                     fps_in, (w, h))
+
+        fps_hist = []
+        frame_count = 0
+        has_display = display
+
+        try:
+            while True:
+                ret, frame = cap.read()
+                if not ret:
+                    break
+
+                t0 = time.time()
+                dets = self.detect(frame)
+                dt = time.time() - t0
+                fps_hist.append(1.0 / max(dt, 1e-3))
+                avg_fps = np.mean(fps_hist[-20:])
+
+                vis = self.draw(frame, dets, fps=avg_fps)
+
+                if writer:
+                    writer.write(vis)
+                if has_display:
+                    try:
+                        cv2.imshow("RCRI Lite", vis)
+                        if cv2.waitKey(1) & 0xFF == ord('q'):
+                            break
+                    except cv2.error:
+                        has_display = False
+
+                frame_count += 1
+                if frame_count % 30 == 0:
+                    print(f"  frame {frame_count}, FPS: {avg_fps:.1f}")
+                if max_frames and frame_count >= max_frames:
+                    break
+        finally:
+            cap.release()
+            if writer:
+                writer.release()
+            if has_display:
+                cv2.destroyAllWindows()
+
+        if fps_hist:
+            print(f"\nDone. {frame_count} frames, avg FPS: {np.mean(fps_hist):.1f}, "
+                  f"latency: {1000/np.mean(fps_hist):.1f}ms")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--source', type=str, default='0',
+                        help='Camera ID, video file, or image file')
+    parser.add_argument('--model', type=str, default='weights/best.onnx',
+                        help='ONNX model path')
+    parser.add_argument('--output', type=str, default=None)
+    parser.add_argument('--conf', type=float, default=0.25)
+    parser.add_argument('--no-display', action='store_true')
+    parser.add_argument('--max-frames', type=int, default=None)
+    args = parser.parse_args()
+
+    engine = LiteInference(args.model, args.conf)
+    engine.run(args.source, args.output, not args.no_display, args.max_frames)
+
+
+if __name__ == "__main__":
+    main()
