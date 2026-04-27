@@ -9,12 +9,12 @@ services:
     # GPU support for Jetson
     runtime: nvidia
 
-    # Network
+    # Network - Streamlit primary, Jupyter for dev
     ports:
+      - "8501:8501"  # Streamlit app
       - "8888:8888"  # Jupyter Lab
-      - "5000:5000"  # API (if needed)
 
-    # Volumes - mount local directory for outputs and configs
+    # Volumes
     volumes:
       - ./outputs:/workspace/outputs
       - ./data:/workspace/data:ro
@@ -28,12 +28,11 @@ services:
     stdin_open: true
     tty: true
 
-    # Device access for camera
-    devices:
-      - /dev/video0:/dev/video0
-      - /dev/video1:/dev/video1
+    # Device access for camera (uncomment if camera attached)
+    # devices:
+    #   - /dev/video0:/dev/video0
 
-    # Resource limits
+    # Resource limits (Jetson Nano 2GB)
     deploy:
       resources:
         limits:

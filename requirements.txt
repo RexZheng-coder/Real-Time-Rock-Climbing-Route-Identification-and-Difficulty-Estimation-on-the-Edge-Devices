@@ -1,0 +1,9 @@
+ultralytics>=8.4.0
+torch>=2.0
+torchvision
+opencv-python
+numpy
+pillow
+pyyaml
+streamlit
+onnxruntime
