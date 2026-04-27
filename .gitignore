@@ -35,13 +35,12 @@ data/sixclass/
 data/volume_det/
 data/labels_holdonly/
 
-# Model weights (large files)
-weights/*.pt
-weights/*.onnx
-weights/models/
+# Model weights - pretrained YOLO files only (downloaded, not our models)
+weights/pretrained/
 weights/yolov8s_final/
-weights/best_*.pt
-*.pt
+weights/models/
+weights/best.onnx
+weights/*.onnx
 
 # Training runs
 runs/
