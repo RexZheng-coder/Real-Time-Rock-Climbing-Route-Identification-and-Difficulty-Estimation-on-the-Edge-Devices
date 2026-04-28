@@ -85,7 +85,8 @@ class RouteAggregator:
         self.max_horizontal_gap = max_horizontal_gap
         self.max_vertical_gap = max_vertical_gap
 
-    def group_by_color(self, detections: List, image_width: int = None) -> Dict[str, 'Route']:
+    def group_by_color(self, detections: List, image_width: int = None,
+                       attach_volumes: bool = True) -> Dict[str, 'Route']:
         """
         按颜色 + 空间距离分组把手成路线
 
@@ -93,23 +94,35 @@ class RouteAggregator:
         1.  颜色相同 (必要条件)
         2.  水平跨度在阈值内 (重要)
         3.  握点类型一致性 (忽略，权重~1%)
+        4.  Volume 作为通配特征：若颜色识别失败但靠近某条路线，则附加到该路线
 
         Args:
             detections: 带颜色标签的检测结果列表
                        每个检测包含: color, color_confidence, bbox, ...
             image_width: 图像宽度（用于计算相对距离）
                         如果为None，则使用bbox来估计
+            attach_volumes: 是否把颜色不明的 Volume 作为通配岩点附加到附近路线
+                           （Volume 通常无漆色或多色，但实战中算入路线）
 
         Returns:
             字典: {颜色_序号 -> Route 对象}
             例如: {'red_1': Route, 'red_2': Route, 'blue_1': Route}
         """
+        def _is_volume(det):
+            return getattr(det, 'class_name', '') == 'Volume'
+
         # 第1步: 按颜色置信度和类型过滤
         # 移除: 颜色置信度低的 / 颜色为 'unknown' 的把手
         valid_detections = [
             d for d in detections
             if (hasattr(d, 'color') and d.color != 'unknown' and
                 hasattr(d, 'color_confidence') and d.color_confidence >= self.color_confidence_threshold)
+        ]
+
+        # 收集颜色识别失败的 Volume，稍后作为通配附加
+        orphan_volumes = [
+            d for d in detections
+            if _is_volume(d) and d not in valid_detections
         ]
 
         if not valid_detections:
@@ -149,6 +162,32 @@ class RouteAggregator:
                     color_route_counters[color] += 1
                     route_id = f"{color}_{color_route_counters[color]}"
                     routes[route_id] = Route(color=color, holds=cluster)
+
+        # 第4步: 把颜色不明的 Volume 附加到所有距离够近的路线
+        # （Volume 经常被多条路线共用，所以允许一个 Volume 出现在多条路线里）
+        if attach_volumes and orphan_volumes and routes:
+            max_dist = self.max_horizontal_gap * image_width
+
+            def _center(det):
+                x1, y1, x2, y2 = det.bbox
+                return ((x1 + x2) / 2.0, (y1 + y2) / 2.0)
+
+            def _hold_center(h):
+                bbox = h.bbox if hasattr(h, 'bbox') else h['bbox']
+                x1, y1, x2, y2 = bbox
+                return ((x1 + x2) / 2.0, (y1 + y2) / 2.0)
+
+            for vol in orphan_volumes:
+                vc = _center(vol)
+                for route in routes.values():
+                    nearest = min(
+                        (((vc[0] - hc[0]) ** 2 + (vc[1] - hc[1]) ** 2) ** 0.5
+                         for hc in (_hold_center(h) for h in route.holds)),
+                        default=float('inf'),
+                    )
+                    if nearest <= max_dist:
+                        route.holds.append(vol)
+                        route.num_holds = len(route.holds)
 
         return routes
 
