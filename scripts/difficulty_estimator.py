@@ -76,7 +76,11 @@ HOLD_TYPE_DIFFICULTY = {
     'Sloper': 8.0,      # Friction-dependent, hardest
 }
 
-_UNKNOWN_DIFFICULTY = np.mean(list(HOLD_TYPE_DIFFICULTY.values()))
+# Unknown holds default to a low-medium score. Indoor gyms are mostly populated by
+# jugs and small features; most "Unknown" detections are jugs/crimps the Stage-2
+# classifier wasn't confident about. Defaulting to mean(all_types) = ~4.4 inflates
+# the score for any route with many unclassified holds.
+_UNKNOWN_DIFFICULTY = 2.5
 
 # Wall angle multipliers
 WALL_ANGLE_OPTIONS = {
@@ -100,12 +104,12 @@ class DifficultyEstimator:
     """
 
     DEFAULT_WEIGHTS = {
-        'hold_type': 0.25,       # Hold type is most reliable signal
-        'hold_size_ratio': 0.10, # Relative size variation (not absolute)
-        'spacing': 0.25,         # Key factor: reach distance
+        'hold_type': 0.32,       # Most reliable signal — what kind of grip is it
+        'hold_size_ratio': 0.05, # Noisy — bbox sizes don't track grip difficulty cleanly
+        'spacing': 0.25,         # Key factor: reach distance between holds
         'hold_count': 0.10,      # Fewer holds per route = harder
-        'lateral_span': 0.15,    # Horizontal traversal
-        'continuity': 0.15,      # Path smoothness
+        'lateral_span': 0.13,    # Horizontal traversal
+        'continuity': 0.15,      # Path zigzag / direction changes
     }
 
     CONFIDENCE_THRESHOLD = 0.1
@@ -204,14 +208,14 @@ class DifficultyEstimator:
         # Also: ratio of smallest to largest hold
         size_ratio = min(areas) / max(areas)
 
-        # Low ratio (big variation) = harder
-        # cv < 0.3 = uniform (score 1-2)
-        # cv 0.3-0.6 = moderate variation (score 3-5)
-        # cv > 0.6 = high variation (score 6-8)
-        score = np.clip(cv * 10, 0, 8)
-
-        # Small holds relative to largest = harder
-        ratio_penalty = np.clip((1 - size_ratio) * 5, 0, 4)
+        # Subtract a "natural variation" baseline. A spread of cv ~0.2 and ratio ~0.6
+        # is normal hold-set variety and shouldn't contribute difficulty.
+        # cv < 0.20 = uniform                   -> 0
+        # cv 0.30   = moderate variation        -> ~1.5
+        # cv 0.50   = strong variation          -> ~4
+        # cv 0.80+  = extreme (huge + tiny mix) -> ~7
+        score = np.clip((cv - 0.20) * 12, 0, 7)
+        ratio_penalty = np.clip((0.6 - size_ratio) * 5, 0, 4)
 
         return min(10, (score + ratio_penalty) / 2)
 
@@ -254,13 +258,16 @@ class DifficultyEstimator:
         avg_ratio = avg_dist / avg_diagonal if avg_diagonal > 0 else 5
         max_ratio = max_dist / avg_diagonal if avg_diagonal > 0 else 5
 
-        # Map to difficulty
-        # ratio 1 = holds 1 diagonal apart = close (score ~0)
-        # ratio 3 = 3 diagonals apart = moderate reach (score ~3)
-        # ratio 6 = 6 diagonals apart = long reach (score ~6)
-        # ratio 10+ = dyno territory (score ~9)
-        avg_score = np.clip(avg_ratio * 1.0, 0, 9)
-        max_score = np.clip(max_ratio * 0.7, 0, 9)
+        # Map to difficulty. ratio < 1.5 is essentially adjacent holds (free) and
+        # shouldn't add difficulty. Above that, scale steeply enough that genuine
+        # long reaches dominate the route's score.
+        # ratio 1.5 = adjacent       -> ~0
+        # ratio 3.0 = moderate reach -> ~2.3
+        # ratio 4.5 = long reach     -> ~4.5
+        # ratio 6.0 = very long      -> ~6.8
+        # ratio 8+   = dyno           -> 8+
+        avg_score = np.clip((avg_ratio - 1.5) * 1.5, 0, 9)
+        max_score = np.clip((max_ratio - 1.5) * 1.1, 0, 9)
 
         return avg_score * 0.7 + max_score * 0.3
 
@@ -314,7 +321,12 @@ class DifficultyEstimator:
 
         span_ratio = h_span / v_span
 
-        return np.clip(span_ratio * 7, 0, 9)
+        # Subtract a "natural drift" baseline: any vertical route sways a bit.
+        # ratio < 0.3 = essentially vertical -> 0
+        # ratio 0.6   = mild traversal       -> ~2
+        # ratio 1.0   = clear traversal      -> ~4
+        # ratio 1.5+  = heavy traversal      -> ~7
+        return np.clip((span_ratio - 0.3) * 6, 0, 8)
 
     def _score_continuity(self, dets):
         """
@@ -347,11 +359,13 @@ class DifficultyEstimator:
 
         avg_angle = np.mean(angles)
 
-        # < 20 degrees = very smooth (score 1)
-        # 20-50 = moderate (score 2-4)
-        # 50-90 = erratic (score 5-7)
-        # > 90 = very erratic (score 8-9)
-        return np.clip(avg_angle / 12.0, 0, 9)
+        # Subtract a "normal zigzag" baseline (~25°). Real routes are never
+        # perfectly straight, so small angles shouldn't add difficulty.
+        # < 25°  = smooth/standard zigzag -> 0
+        # 25-50° = moderate twisting       -> ~1.5
+        # 50-90° = erratic                  -> ~3.5-6
+        # > 100° = very erratic / backtrack -> 7+
+        return np.clip((avg_angle - 25.0) / 13.0, 0, 7)
 
     @staticmethod
     def get_formula_text():
