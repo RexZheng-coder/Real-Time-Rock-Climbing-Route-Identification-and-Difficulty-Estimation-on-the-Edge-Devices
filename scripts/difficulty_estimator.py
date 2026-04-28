@@ -167,12 +167,23 @@ class DifficultyEstimator:
         return final_score, features
 
     def _score_hold_types(self, dets):
-        """Average hold type difficulty. Unknown = mean of known types."""
+        """Average hold type difficulty + Volume complexity bonus.
+
+        Volumes have a low base score (2.5) because they're geometrically large/easy to
+        grab, but their *presence* adds 3D-movement complexity (body-position moves,
+        foot placements, often crux features). So we add a small additive bonus per
+        Volume on top of the average — caps at +1.0 to avoid runaway inflation.
+        """
         scores = []
+        n_volumes = 0
         for d in dets:
             name = d.get('class_name', 'Unknown')
             scores.append(HOLD_TYPE_DIFFICULTY.get(name, _UNKNOWN_DIFFICULTY))
-        return np.mean(scores)
+            if name == 'Volume':
+                n_volumes += 1
+        base = float(np.mean(scores))
+        volume_bonus = min(1.0, 0.4 * n_volumes)
+        return min(10.0, base + volume_bonus)
 
     def _score_hold_size_ratio(self, dets):
         """
