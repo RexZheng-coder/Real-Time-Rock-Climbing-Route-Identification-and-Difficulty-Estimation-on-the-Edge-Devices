@@ -21,15 +21,26 @@ import numpy as np
 import onnxruntime as ort
 
 
-CLASS_NAMES = ['Crimp', 'Jug', 'Pinch', 'Pocket', 'Sloper']
+# Class name presets, picked by output channel count (4 bbox + nc).
+CLASS_NAME_PRESETS = {
+    1: ['Hold'],                                          # hold_n model
+    5: ['Crimp', 'Jug', 'Pinch', 'Pocket', 'Sloper'],     # class_n model
+    6: ['Crimp', 'Jug', 'Pinch', 'Pocket', 'Sloper', 'Volume'],  # 6class model
+    2: ['Hold', 'Volume'],                                # volume detector
+}
 
 HOLD_COLORS = {
-    'Crimp': (0, 128, 255),
-    'Jug': (255, 128, 0),
-    'Pinch': (0, 0, 255),
+    'Hold':   (0, 200, 0),
+    'Crimp':  (0, 128, 255),
+    'Jug':    (255, 128, 0),
+    'Pinch':  (0, 0, 255),
     'Pocket': (0, 200, 0),
     'Sloper': (255, 0, 180),
+    'Volume': (0, 200, 200),
 }
+
+# Filled lazily once the ONNX session is built — see LiteInference.__init__
+CLASS_NAMES = []
 
 
 def letterbox(img, new_size=416, color=(114, 114, 114)):
@@ -149,7 +160,11 @@ class LiteInference:
 
     def __init__(self, model_path="weights/best.onnx", conf=0.25, imgsz=416):
         print(f"Loading ONNX model: {model_path}")
-        self.session = ort.InferenceSession(model_path)
+        # Prefer CUDA on Jetson, fall back to CPU silently
+        providers = [p for p in ['CUDAExecutionProvider', 'CPUExecutionProvider']
+                     if p in ort.get_available_providers()]
+        self.session = ort.InferenceSession(model_path, providers=providers)
+        print(f"  providers: {self.session.get_providers()}")
         self.input_name = self.session.get_inputs()[0].name
         self.output_names = [o.name for o in self.session.get_outputs()]
 
@@ -161,6 +176,17 @@ class LiteInference:
                 break
         self.imgsz = imgsz
         self.conf = conf
+
+        # Detect class layout from output channel count (4 bbox + nc).
+        out_shape = self.session.get_outputs()[0].shape
+        try:
+            nc = int(out_shape[1]) - 4
+        except (TypeError, ValueError):
+            nc = 5
+        global CLASS_NAMES
+        CLASS_NAMES = CLASS_NAME_PRESETS.get(nc, [f'cls_{i}' for i in range(nc)])
+        self.class_names = CLASS_NAMES
+        print(f"  classes ({nc}): {self.class_names}")
 
         # Warmup
         dummy = np.zeros((1, 3, imgsz, imgsz), dtype=np.float32)
