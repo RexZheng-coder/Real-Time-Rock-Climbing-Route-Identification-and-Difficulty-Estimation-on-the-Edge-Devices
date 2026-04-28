@@ -18,9 +18,16 @@ from pathlib import Path
 from collections import Counter
 
 import numpy as np
-import onnxruntime as ort
 
-# tensorrt + pycuda are optional — only required when loading a .engine model.
+# Both backends are optional. ONNX Runtime is needed for .onnx; TensorRT for .engine.
+# A container set up for one path may not have the other — only fail when actually used.
+try:
+    import onnxruntime as ort
+    _ORT_AVAILABLE = True
+except ImportError:
+    ort = None
+    _ORT_AVAILABLE = False
+
 try:
     import tensorrt as trt
     import pycuda.driver as cuda
@@ -258,6 +265,11 @@ class LiteInference:
     """Lightweight ONNX-only inference for Jetson."""
 
     def __init__(self, model_path="weights/best.onnx", conf=0.25, imgsz=416):
+        if not _ORT_AVAILABLE:
+            raise ImportError(
+                "onnxruntime not installed. Use a .engine model with TensorRT instead, "
+                "or install onnxruntime: pip3 install --user onnxruntime"
+            )
         print(f"Loading ONNX model: {model_path}")
         # Prefer CUDA on Jetson, fall back to CPU silently
         providers = [p for p in ['CUDAExecutionProvider', 'CPUExecutionProvider']
