@@ -9,12 +9,11 @@ services:
     # GPU support for Jetson
     runtime: nvidia
 
-    # Network - Streamlit primary, Jupyter for dev
+    # Network - Jupyter for development, ONNX lite script for realtime inference.
     ports:
-      - "8501:8501"  # Streamlit app
-      - "8888:8888"  # Jupyter Lab
+      - "8888:8888"
 
-    # Volumes
+    # Persist outputs and optionally mount data if you use local media files.
     volumes:
       - ./outputs:/workspace/outputs
       - ./data:/workspace/data:ro
@@ -23,16 +22,18 @@ services:
     environment:
       - NVIDIA_VISIBLE_DEVICES=all
       - CUDA_VISIBLE_DEVICES=0
+      - LANG=C.UTF-8
+      - LC_ALL=C.UTF-8
 
     # Keep container running
     stdin_open: true
     tty: true
 
-    # Device access for camera (uncomment if camera attached)
+    # Device access for camera (uncomment if needed)
     # devices:
     #   - /dev/video0:/dev/video0
 
-    # Resource limits (Jetson Nano 2GB)
+    # Resource limits (best-effort; ignored by plain docker compose on some setups)
     deploy:
       resources:
         limits:

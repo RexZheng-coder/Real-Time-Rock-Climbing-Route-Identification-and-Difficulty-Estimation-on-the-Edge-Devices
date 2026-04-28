@@ -1,8 +1,15 @@
-# Dockerfile for RCRI - Jetson Nano Deployment
-# Build: docker build -t rcri:jetson .
-# Run: docker run --rm -it --runtime nvidia -p 8501:8501 -p 8888:8888 -v $(pwd)/outputs:/workspace/outputs rcri:jetson
+# Dockerfile for RCRI on Jetson Nano (JetPack 4.6 / Python 3.6)
 #
-# Base image: NVIDIA L4T ML container for JetPack 4.6.x (includes PyTorch, OpenCV, CUDA)
+# Build:
+#   docker build -t rcri:jetson .
+#
+# Run Jupyter:
+#   docker run --rm -it --runtime nvidia -p 8888:8888 rcri:jetson
+#
+# Run ONNX-only realtime inference:
+#   docker run --rm -it --runtime nvidia --device /dev/video0:/dev/video0 \
+#     rcri:jetson python3 scripts/jetson_inference_lite.py \
+#     --source 0 --model weights/models/yolov8n_fast/best.onnx
 
 FROM nvcr.io/nvidia/l4t-ml:r32.7.1-py3
 
@@ -12,46 +19,50 @@ LABEL description="RCRI - Route Recognition and Difficulty Inference System for 
 WORKDIR /workspace
 
 # Install system dependencies
-# Note: libjasper removed - not available in Ubuntu 18.04+ repos
-# Note: l4t-ml base image already includes opencv, libatlas, libtiff
+# Note: l4t-ml already provides CUDA, OpenCV, PyTorch and notebook tooling.
 RUN apt-get update && apt-get install -y --no-install-recommends \
     python3-dev \
     libharfbuzz0b \
     && apt-get clean && rm -rf /var/lib/apt/lists/*
 
-# Upgrade pip
-RUN python3 -m pip install --upgrade pip setuptools wheel
+# Ensure UTF-8 locale so pip can unpack packages with non-ASCII paths on Python 3.6.
+ENV LANG=C.UTF-8
+ENV LC_ALL=C.UTF-8
+ENV PYTHONIOENCODING=UTF-8
+ENV PYTHONUNBUFFERED=1
+ENV PIP_DISABLE_PIP_VERSION_CHECK=1
+ENV CUDA_HOME=/usr/local/cuda
+ENV LD_LIBRARY_PATH=/usr/local/cuda/lib64:$LD_LIBRARY_PATH
 
-# Install Python dependencies
-# Note: opencv-python and torch are pre-installed in l4t-ml base
-# Note: ultralytics may not work on Python 3.6 (Jetson default) - use bare ONNX inference instead
+# Upgrade pip
+RUN python3 -m pip install --upgrade "pip==21.3.1" setuptools wheel
+
+# Install Python dependencies for Jetson-safe workflows.
+# We intentionally avoid ultralytics here because this base image is Python 3.6.
 RUN python3 -m pip install --no-cache-dir \
     pyyaml \
     pillow \
-    onnxruntime \
-    streamlit
+    "onnxruntime==1.10.0" \
+    "streamlit==1.10.0"
 
 # Copy project files
 COPY app.py /workspace/
 COPY app_video.py /workspace/
 COPY scripts/ /workspace/scripts/
 COPY config/ /workspace/config/
+COPY utils/ /workspace/utils/
 COPY weights/ /workspace/weights/
+COPY notebooks/ /workspace/notebooks/
 
-# Create outputs directory
-RUN mkdir -p /workspace/outputs
+# Create outputs directory and a generic ONNX alias used by Jetson helper scripts.
+RUN mkdir -p /workspace/outputs && \
+    if [ -f /workspace/weights/models/yolov8n_fast/best.onnx ] && [ ! -e /workspace/weights/best.onnx ]; then \
+        ln -s models/yolov8n_fast/best.onnx /workspace/weights/best.onnx; \
+    fi
 
 # Expose ports
-EXPOSE 8501 8888
+EXPOSE 8888
 
-# Set environment variables
-ENV PYTHONUNBUFFERED=1
-ENV CUDA_HOME=/usr/local/cuda
-ENV LD_LIBRARY_PATH=/usr/local/cuda/lib64:$LD_LIBRARY_PATH
-
-# Default: run Streamlit app
-# For Jetson lite inference: docker run ... rcri:jetson python3 scripts/jetson_inference_lite.py --source 0
-CMD ["streamlit", "run", "app.py", \
-     "--server.port=8501", \
-     "--server.address=0.0.0.0", \
-     "--server.headless=true"]
+# Default to a Jupyter environment, since the full Streamlit UI depends on
+# ultralytics and Python >= 3.8, which this Jetson base image does not provide.
+CMD ["/bin/bash", "-lc", "if command -v jupyter-lab >/dev/null 2>&1; then exec jupyter-lab --ip=0.0.0.0 --port=8888 --no-browser --allow-root --NotebookApp.token= --NotebookApp.password= --NotebookApp.allow_origin='*'; else exec jupyter-notebook --ip=0.0.0.0 --port=8888 --no-browser --allow-root --NotebookApp.token= --NotebookApp.password= --NotebookApp.allow_origin='*'; fi"]
