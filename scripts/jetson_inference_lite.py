@@ -20,6 +20,15 @@ from collections import Counter
 import numpy as np
 import onnxruntime as ort
 
+# tensorrt + pycuda are optional — only required when loading a .engine model.
+try:
+    import tensorrt as trt
+    import pycuda.driver as cuda
+    import pycuda.autoinit  # noqa: F401  -- creates and manages a CUDA context
+    _TRT_AVAILABLE = True
+except ImportError:
+    _TRT_AVAILABLE = False
+
 
 # Class name presets, picked by output channel count (4 bbox + nc).
 CLASS_NAME_PRESETS = {
@@ -153,6 +162,96 @@ def postprocess_yolov8(output, orig_shape, scale, pad, conf_threshold=0.25, iou_
         })
 
     return detections
+
+
+class TRTInference:
+    """TensorRT FP16 inference. ~14x faster than ONNX-CPU on Jetson Nano.
+
+    Loads a .engine file built by `trtexec --onnx=... --saveEngine=... --fp16`
+    (see scripts/jetson_export_trt.sh). Same .detect() interface as LiteInference
+    so the rest of the script doesn't care which backend is used.
+    """
+
+    def __init__(self, engine_path, conf=0.25, imgsz=320):
+        if not _TRT_AVAILABLE:
+            raise ImportError(
+                "TensorRT/pycuda not available. Install on Jetson: "
+                "tensorrt comes with JetPack; pycuda via 'pip3 install --user pycuda'."
+            )
+        print(f"Loading TensorRT engine: {engine_path}")
+        logger = trt.Logger(trt.Logger.WARNING)
+        with open(engine_path, 'rb') as f, trt.Runtime(logger) as runtime:
+            self.engine = runtime.deserialize_cuda_engine(f.read())
+        if self.engine is None:
+            raise RuntimeError(f"Failed to load engine: {engine_path}")
+        self.context = self.engine.create_execution_context()
+        self.stream = cuda.Stream()
+        self.conf = conf
+
+        # Allocate paired host/device buffers for every binding once
+        self.bindings = []
+        self.host_in = self.host_out = None
+        self.dev_in = self.dev_out = None
+        self.input_shape = self.output_shape = None
+
+        for i in range(self.engine.num_bindings):
+            shape = tuple(self.engine.get_binding_shape(i))
+            dtype = trt.nptype(self.engine.get_binding_dtype(i))
+            host = np.empty(int(np.prod(shape)), dtype=dtype)
+            dev = cuda.mem_alloc(host.nbytes)
+            self.bindings.append(int(dev))
+            if self.engine.binding_is_input(i):
+                self.host_in, self.dev_in = host, dev
+                self.input_shape = shape
+            else:
+                self.host_out, self.dev_out = host, dev
+                self.output_shape = shape
+
+        # Image size = last dim of input (NCHW)
+        self.imgsz = int(self.input_shape[-1])
+
+        # Detect class layout from output channels (NCHW: [1, 4+nc, N])
+        nc = int(self.output_shape[1]) - 4
+        global CLASS_NAMES
+        CLASS_NAMES = CLASS_NAME_PRESETS.get(nc, [f'cls_{i}' for i in range(nc)])
+        self.class_names = CLASS_NAMES
+        print(f"  input: {self.input_shape}  output: {self.output_shape}")
+        print(f"  classes ({nc}): {self.class_names}")
+
+        # Warmup
+        dummy = np.zeros(self.input_shape, dtype=np.float32).ravel()
+        for _ in range(3):
+            np.copyto(self.host_in, dummy)
+            cuda.memcpy_htod_async(self.dev_in, self.host_in, self.stream)
+            self.context.execute_async_v2(self.bindings, self.stream.handle)
+            cuda.memcpy_dtoh_async(self.host_out, self.dev_out, self.stream)
+            self.stream.synchronize()
+        print(f"TRT engine ready, input size: {self.imgsz}")
+
+    def detect(self, frame):
+        """Run detection on a single BGR frame. Same return shape as LiteInference."""
+        img, scale, pad = letterbox(frame, self.imgsz)
+        img_rgb = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
+        img_norm = img_rgb.astype(np.float32) / 255.0
+        img_chw = np.transpose(img_norm, (2, 0, 1)).ravel()
+
+        np.copyto(self.host_in, img_chw)
+        cuda.memcpy_htod_async(self.dev_in, self.host_in, self.stream)
+        self.context.execute_async_v2(self.bindings, self.stream.handle)
+        cuda.memcpy_dtoh_async(self.host_out, self.dev_out, self.stream)
+        self.stream.synchronize()
+
+        output = self.host_out.reshape(self.output_shape)
+        return postprocess_yolov8(output, frame.shape[:2], scale, pad, self.conf)
+
+    # Re-use draw + run from LiteInference (assigned after class definition below)
+
+
+def make_engine(model_path, conf):
+    """Pick the right backend by file extension."""
+    if str(model_path).endswith('.engine'):
+        return TRTInference(model_path, conf=conf)
+    return LiteInference(model_path, conf=conf)
 
 
 class LiteInference:
@@ -314,19 +413,26 @@ class LiteInference:
                   f"latency: {1000/np.mean(fps_hist):.1f}ms")
 
 
+# TRTInference and LiteInference share the draw/run plumbing — only the inner
+# detect() differs. Bind the methods after both classes are defined so the
+# TRT path doesn't have to reimplement them.
+TRTInference.draw = LiteInference.draw
+TRTInference.run = LiteInference.run
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--source', type=str, default='0',
                         help='Camera ID, video file, or image file')
     parser.add_argument('--model', type=str, default='weights/best.onnx',
-                        help='ONNX model path')
+                        help='Model file: .onnx (ONNX Runtime) or .engine (TensorRT FP16)')
     parser.add_argument('--output', type=str, default=None)
     parser.add_argument('--conf', type=float, default=0.25)
     parser.add_argument('--no-display', action='store_true')
     parser.add_argument('--max-frames', type=int, default=None)
     args = parser.parse_args()
 
-    engine = LiteInference(args.model, args.conf)
+    engine = make_engine(args.model, args.conf)
     engine.run(args.source, args.output, not args.no_display, args.max_frames)
 
 
