@@ -76,6 +76,21 @@ class ColorRecognizer:
         with open(path, 'r', encoding='utf-8') as f:
             return yaml.safe_load(f)
 
+    @staticmethod
+    def apply_white_balance(image: np.ndarray, low_pct: float = 1.0, high_pct: float = 99.0) -> np.ndarray:
+        """Percentile-stretch white balance — neutralises colour casts from warm/cool gym lights.
+
+        Stretches each BGR channel so the low_pct percentile maps to 0 and high_pct to 255.
+        More robust than gray-world on non-gray scenes (climbing walls).
+        """
+        out = image.astype(np.float32)
+        for c in range(3):
+            ch = out[:, :, c]
+            lo, hi = np.percentile(ch, [low_pct, high_pct])
+            if hi > lo + 1e-3:
+                out[:, :, c] = np.clip((ch - lo) * (255.0 / (hi - lo)), 0, 255)
+        return out.astype(np.uint8)
+
     def recognize(self, image: np.ndarray, detections: List) -> List[Detection]:
         """
         识别图像中把手的颜色
@@ -89,6 +104,14 @@ class ColorRecognizer:
         Returns:
             带有颜色标签的检测结果列表
         """
+        # 可选白平衡矫正（消除色偏后再做颜色识别）
+        if self.params.get('preprocessing', {}).get('white_balance', False):
+            image = self.apply_white_balance(
+                image,
+                low_pct=float(self.params['preprocessing'].get('white_balance_low_pct', 1.0)),
+                high_pct=float(self.params['preprocessing'].get('white_balance_high_pct', 99.0)),
+            )
+
         # 转换到 HSV
         hsv_image = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
         img_h, img_w = hsv_image.shape[:2]
@@ -172,14 +195,18 @@ class ColorRecognizer:
         if h_values.size == 0:
             return "unknown", 0.0, {}
 
-        # 对每个定义的颜色进行匹配
-        scores = {}
-        for color_name, color_def in self.colors_def.items():
-            score = self._match_color(h_values, s_values, v_values, color_def)
-            scores[color_name] = score
+        # 计算颜色分数。两种模式：
+        #  - exclusive_pixel_match=True: 每个像素只投给一种颜色（按 priority 排序），消除黄/绿等重叠
+        #  - 否则: 每个像素可同时匹配多种颜色（旧行为）
+        if self.params.get('exclusive_pixel_match', True):
+            scores = self._score_colors_exclusive(h_values, s_values, v_values)
+        else:
+            scores = {}
+            for color_name, color_def in self.colors_def.items():
+                scores[color_name] = self._match_color(h_values, s_values, v_values, color_def)
 
         # 忽略背景颜色
-        if self.params['preprocessing'].get('ignore_background', True):
+        if self.params.get('ignore_background', True):
             for bg_color in ['white', 'black']:
                 if bg_color in scores:
                     scores[bg_color] *= 0.5
@@ -243,6 +270,38 @@ class ColorRecognizer:
             mask = region_mask & (v_values >= min_value)
 
         return mask
+
+    def _score_colors_exclusive(self, h_values: np.ndarray, s_values: np.ndarray,
+                                 v_values: np.ndarray) -> Dict[str, float]:
+        """Each pixel votes for exactly one colour (highest priority match wins).
+
+        Eliminates overlap-based false matches (e.g. a yellow-green pixel double-counting
+        as both yellow and green). Score = fraction of pixels assigned to that colour.
+        """
+        n = h_values.size
+        winner = np.full(n, '', dtype=object)
+        unassigned = np.ones(n, dtype=bool)
+
+        # Sort by priority (lower number = higher priority), then by name for determinism
+        items = sorted(self.colors_def.items(),
+                       key=lambda kv: (kv[1].get('priority', 99), kv[0]))
+
+        for color_name, color_def in items:
+            if not unassigned.any():
+                break
+            h_match = np.zeros(n, dtype=bool)
+            for h_min, h_max in color_def.get('h_ranges', [[0, 180]]):
+                h_match |= (h_values >= h_min) & (h_values <= h_max)
+            s_match = (s_values >= color_def.get('s_min', 0)) & (s_values <= color_def.get('s_max', 255))
+            v_match = (v_values >= color_def.get('v_min', 0)) & (v_values <= color_def.get('v_max', 255))
+            assign = h_match & s_match & v_match & unassigned
+            winner[assign] = color_name
+            unassigned &= ~assign
+
+        scores = {name: 0.0 for name in self.colors_def.keys()}
+        for color_name in self.colors_def.keys():
+            scores[color_name] = float(np.sum(winner == color_name)) / n
+        return scores
 
     @staticmethod
     def _match_color(h_values: np.ndarray, s_values: np.ndarray, v_values: np.ndarray,

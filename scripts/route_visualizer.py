@@ -38,11 +38,19 @@ class RouteVisualizer:
         (255, 165, 0),  # Orange
     ]
 
-    def __init__(self):
-        """Initialize route visualizer"""
+    def __init__(self, line_thickness: int = 4, font_scale: float = 0.6,
+                 font_thickness: int = 2):
+        """Initialize route visualizer.
+
+        Args:
+            line_thickness: stroke width (px) for route bbox + connection lines.
+                Pass a larger value for high-res images so lines remain visible
+                after streamlit's downscale.
+        """
         self.font = cv2.FONT_HERSHEY_SIMPLEX
-        self.font_scale = 0.6
-        self.font_thickness = 2
+        self.font_scale = font_scale
+        self.font_thickness = font_thickness
+        self.line_thickness = max(1, int(line_thickness))
 
     def visualize_routes(
         self,
@@ -192,7 +200,7 @@ class RouteVisualizer:
         x1, y1, x2, y2 = hold['bbox']
 
         # Draw rectangle
-        cv2.rectangle(image, (x1, y1), (x2, y2), color, 2)
+        cv2.rectangle(image, (x1, y1), (x2, y2), color, self.line_thickness)
 
         # Draw hold type label
         label = f"{hold['class_name']}"
@@ -259,10 +267,11 @@ class RouteVisualizer:
             center1 = holds[i]['center']
             center2 = holds[i + 1]['center']
 
-            cv2.line(image, center1, center2, color, 2)
+            cv2.line(image, center1, center2, color, self.line_thickness, cv2.LINE_AA)
 
-            # Draw arrow to show direction
-            self._draw_arrow(image, center1, center2, color)
+            # Draw arrow to show direction (scale arrow with line thickness)
+            self._draw_arrow(image, center1, center2, color,
+                             thickness=max(1, self.line_thickness - 1))
 
         return image
 
@@ -299,9 +308,9 @@ class RouteVisualizer:
         # Arrow tip
         arrow_tip = end
 
-        # Arrow base points
+        # Arrow base points (scale with line thickness so big lines get big arrowheads)
         angle = np.arctan2(dy, dx)
-        arrow_size = 8
+        arrow_size = max(8, self.line_thickness * 3)
 
         p1 = (
             int(arrow_tip[0] - arrow_size * np.cos(angle - np.pi / 6)),

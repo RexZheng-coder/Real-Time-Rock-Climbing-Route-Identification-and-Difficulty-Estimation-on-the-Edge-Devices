@@ -115,7 +115,20 @@ st.sidebar.header("Color & Routes")
 
 color_conf_threshold = st.sidebar.slider("Color Confidence", 0.1, 0.9, 0.25, 0.05)
 min_holds = st.sidebar.number_input("Min holds per route", 1, 20, 3)
-max_horizontal_gap = st.sidebar.slider("Max horizontal gap (px)", 50, 500, 200, 10)
+max_gap_pct = st.sidebar.slider(
+    "Max route gap (% image width)", 5, 60, 30, 1,
+    help="Same-colour holds within this fraction of image width get linked into one route. "
+         "Use larger values for sparse routes; smaller to split adjacent same-colour routes."
+)
+volume_min_ratio = st.sidebar.slider(
+    "Volume min size (× median hold)", 1.0, 4.0, 1.8, 0.1,
+    help="Reject 'Volume' detections smaller than this multiple of the median hold size. "
+         "Real volumes are large — this filters out small holds wrongly classified as Volume."
+)
+white_balance = st.sidebar.checkbox(
+    "White-balance correction", value=True,
+    help="Stretches each channel to neutralise warm/cool gym lighting before colour recognition."
+)
 
 show_info = st.sidebar.checkbox("Show Details", value=True)
 
@@ -267,6 +280,14 @@ if uploaded_file is not None:
         # ==================================================
         # Stage 3: Volume Detection (optional)
         # ==================================================
+        # Compute median hold size from Stage 1 — used to filter out small false-positive Volumes
+        if hold_dets:
+            _hold_dims = [min(d['bbox'][2] - d['bbox'][0], d['bbox'][3] - d['bbox'][1]) for d in hold_dets]
+            median_hold_dim = float(np.median(_hold_dims))
+        else:
+            median_hold_dim = max(20.0, min(h, w) * 0.02)
+        volume_min_dim = max(median_hold_dim * volume_min_ratio, min(h, w) * 0.04)
+
         volume_dets = []
         if volume_model_path and Path(volume_model_path).exists():
             volume_model = load_model(volume_model_path)
@@ -275,12 +296,16 @@ if uploaded_file is not None:
                 x1, y1, x2, y2 = box.xyxy[0].cpu().numpy().astype(int)
                 cls_id = int(box.cls)
                 # Volume model classes: 0=Hold, 1=Volume - only keep Volume detections
-                if cls_id == 1:
-                    volume_dets.append({
-                        'bbox': [int(x1), int(y1), int(x2), int(y2)],
-                        'confidence': float(box.conf),
-                        'class_name': 'Volume',
-                    })
+                if cls_id != 1:
+                    continue
+                bbox_min_dim = min(x2 - x1, y2 - y1)
+                if bbox_min_dim < volume_min_dim:
+                    continue  # too small to be a real volume
+                volume_dets.append({
+                    'bbox': [int(x1), int(y1), int(x2), int(y2)],
+                    'confidence': float(box.conf),
+                    'class_name': 'Volume',
+                })
 
         # ==================================================
         # Merge: combine classification + volume detection
@@ -338,14 +363,15 @@ if uploaded_file is not None:
 
         color_recognizer = load_color_recognizer()
         color_recognizer.params['color_confidence_threshold'] = color_conf_threshold
+        color_recognizer.params.setdefault('preprocessing', {})['white_balance'] = bool(white_balance)
         colored_detections = color_recognizer.recognize(image, detection_objects)
 
         # Assign global ID to each colored detection
         for idx, det in enumerate(colored_detections):
             det.global_id = idx + 1  # 1-based numbering
 
-        # Route grouping
-        aggregator = RouteAggregator(min_holds_per_route=min_holds, max_horizontal_gap=max_horizontal_gap / w)
+        # Route grouping (gap is now % of image width — resolution-independent)
+        aggregator = RouteAggregator(min_holds_per_route=min_holds, max_horizontal_gap=max_gap_pct / 100.0)
         routes_dict = aggregator.group_by_color(colored_detections, image_width=w)
         routes = list(routes_dict.values())
 
@@ -354,30 +380,49 @@ if uploaded_file is not None:
         for det in colored_detections:
             hold_id_map[tuple(det.bbox)] = det.global_id
 
-        # Route visualization
-        visualizer = RouteVisualizer()
-        route_vis = visualizer.visualize_routes(image, routes_dict)
+        # Route visualization. Line thickness scales with image width so high-res images
+        # don't end up with hair-thin route lines after streamlit's downscale.
+        route_line_thickness = max(3, w // 350)
+        route_label_scale = max(0.6, w / 2200.0)
+        visualizer = RouteVisualizer(
+            line_thickness=route_line_thickness,
+            font_scale=route_label_scale,
+            font_thickness=max(2, int(route_label_scale * 2)),
+        )
 
-        # Draw numbered labels on a separate reference image
-        def draw_numbered_holds(img, detections, id_map):
-            vis = img.copy()
-            h_img, w_img = vis.shape[:2]
-            font_scale = max(0.4, min(h_img, w_img) / 1500.0)
+        # Compute adaptive sizing once per image so numbers are legible across resolutions.
+        # Strategy: size text to fit the median hold, with a min size proportional to image
+        # width so that streamlit's downscale keeps it readable.
+        if colored_detections:
+            hold_dims = [min(d.bbox[2] - d.bbox[0], d.bbox[3] - d.bbox[1])
+                         for d in colored_detections]
+            median_dim = int(np.median(hold_dims))
+        else:
+            median_dim = 30
+        gid_target_h = max(14, w // 110)  # target glyph height in source pixels
+        gid_target_h = min(gid_target_h, max(14, int(median_dim * 0.55)))
+        gid_font_scale = max(0.5, gid_target_h / 22.0)
+        gid_thickness = max(2, int(round(gid_font_scale * 2.2)))
+        gid_stroke = gid_thickness + max(2, int(round(gid_font_scale * 2)))  # black outline
+
+        def overlay_global_ids(vis, detections, id_map):
+            # No filled circle — black-stroked white text keeps the hold visible underneath.
             for det in detections:
                 bbox = det.bbox
                 gid = id_map.get(tuple(bbox), 0)
                 cx = (bbox[0] + bbox[2]) // 2
                 cy = (bbox[1] + bbox[3]) // 2
-                # Circle + number
-                cv2.circle(vis, (cx, cy), 12, (0, 0, 0), -1)
-                cv2.circle(vis, (cx, cy), 12, (255, 255, 255), 2)
                 label = str(gid)
-                sz = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, font_scale, 2)[0]
-                cv2.putText(vis, label, (cx - sz[0]//2, cy + sz[1]//2),
-                            cv2.FONT_HERSHEY_SIMPLEX, font_scale, (255, 255, 255), 2)
+                sz = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, gid_font_scale, gid_thickness)[0]
+                tx = cx - sz[0] // 2
+                ty = cy + sz[1] // 2
+                # Black stroke first (legible on bright holds)
+                cv2.putText(vis, label, (tx, ty), cv2.FONT_HERSHEY_SIMPLEX,
+                            gid_font_scale, (0, 0, 0), gid_stroke, cv2.LINE_AA)
+                # White fill on top
+                cv2.putText(vis, label, (tx, ty), cv2.FONT_HERSHEY_SIMPLEX,
+                            gid_font_scale, (255, 255, 255), gid_thickness, cv2.LINE_AA)
             return vis
-
-        numbered_img = draw_numbered_holds(image, colored_detections, hold_id_map)
 
         # ==================================================
         # Difficulty Estimation
@@ -565,24 +610,13 @@ if uploaded_file is not None:
                     else:
                         display_dict = {}
 
-                # Draw routes + light hold numbers overlay
+                # Draw routes (sequence numbers off — overlay shows global IDs at adaptive size)
                 if display_dict:
-                    vis_routes = visualizer.visualize_routes(image, display_dict)
+                    vis_routes = visualizer.visualize_routes(image, display_dict, show_sequence=False)
                 else:
                     vis_routes = image.copy()
 
-                # Overlay light hold numbers
-                for det in colored_detections:
-                    gid = hold_id_map.get(tuple(det.bbox), 0)
-                    cx = (det.bbox[0] + det.bbox[2]) // 2
-                    cy = (det.bbox[1] + det.bbox[3]) // 2
-                    label = str(gid)
-                    sz = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.35, 1)[0]
-                    # Semi-transparent background
-                    cv2.rectangle(vis_routes, (cx-sz[0]//2-2, cy-sz[1]//2-2),
-                                  (cx+sz[0]//2+2, cy+sz[1]//2+2), (0, 0, 0), -1)
-                    cv2.putText(vis_routes, label, (cx-sz[0]//2, cy+sz[1]//2),
-                                cv2.FONT_HERSHEY_SIMPLEX, 0.35, (200, 200, 200), 1)
+                vis_routes = overlay_global_ids(vis_routes, colored_detections, hold_id_map)
 
                 st.image(bgr_to_rgb(vis_routes), use_container_width=True)
                 st.download_button("Download Routes", image_to_png_bytes(vis_routes),
