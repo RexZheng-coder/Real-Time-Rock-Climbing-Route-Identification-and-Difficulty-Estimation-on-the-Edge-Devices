@@ -5,53 +5,48 @@
 # V (Value): 0-255
 
 colors:
-  # 红色 (包括深红/暗红)
+  # Mutually exclusive H ranges to prevent yellow/green/orange confusion.
+  # OpenCV HSV: pure red≈0/180, orange≈12, yellow≈28, lime≈40, green≈60, cyan≈90, blue≈110, purple≈140, magenta≈160
   red:
-    h_ranges: [[0, 10], [170, 180]]  # 红色在两端
-    s_min: 100
-    v_min: 80
+    h_ranges: [[0, 8], [172, 180]]
+    s_min: 90
+    v_min: 70
     priority: 1
 
-  # 蓝色 (包括深蓝/靛蓝)
-  blue:
-    h_ranges: [[100, 130]]
-    s_min: 100
-    v_min: 80
-    priority: 1
-
-  # 绿色 (包括浅绿/深绿)
-  green:
-    h_ranges: [[35, 90]]
-    s_min: 100
-    v_min: 80
-    priority: 1
-
-  # 黄色 (包括橙黄)
-  yellow:
-    h_ranges: [[15, 35]]
-    s_min: 100
-    v_min: 80
-    priority: 1
-
-  # 紫色/洋红 (Magenta/Purple)
-  purple:
-    h_ranges: [[130, 170]]
-    s_min: 100
-    v_min: 80
-    priority: 2
-
-  # 橙色 (Orange)
   orange:
-    h_ranges: [[10, 25]]
-    s_min: 100
+    h_ranges: [[8, 20]]
+    s_min: 110
+    v_min: 90
+    priority: 1
+
+  yellow:
+    h_ranges: [[20, 33]]
+    s_min: 90
+    v_min: 110
+    priority: 1
+
+  green:
+    h_ranges: [[38, 85]]
+    s_min: 70
+    v_min: 60
+    priority: 1
+
+  cyan:
+    h_ranges: [[85, 100]]
+    s_min: 80
     v_min: 80
     priority: 2
 
-  # 青色 (Cyan)
-  cyan:
-    h_ranges: [[85, 105]]
-    s_min: 100
-    v_min: 80
+  blue:
+    h_ranges: [[100, 128]]
+    s_min: 80
+    v_min: 60
+    priority: 1
+
+  purple:
+    h_ranges: [[128, 172]]
+    s_min: 70
+    v_min: 60
     priority: 2
 
   # 黑色 (几乎不饱和)
@@ -92,6 +87,9 @@ recognition_params:
   # 是否忽略背景颜色 (白色/灰色)
   ignore_background: true
 
+  # 每个像素只投票给最匹配的颜色（赢家通吃），避免黄/绿/橙重叠
+  exclusive_pixel_match: true
+
   # 图像预处理
   preprocessing:
     # 是否进行高斯模糊以去噪
@@ -100,6 +98,11 @@ recognition_params:
 
     # 是否进行直方图均衡化以改善光照
     equalize_hist: false
+
+    # 白平衡矫正：用百分位拉伸消除色偏（暖光/冷光）
+    white_balance: true
+    white_balance_low_pct: 1.0
+    white_balance_high_pct: 99.0
 
 # 颜色到标准名的映射 (用于输出)
 color_names:
