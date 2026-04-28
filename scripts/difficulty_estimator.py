@@ -62,10 +62,14 @@ class GradeMapper:
         return descriptions.get(grade, 'Unknown')
 
 
-# Hold type difficulty on 0-10 scale
+# Hold type difficulty on 0-10 scale.
+# Volume is rated below Jug because in practice 90%+ of volumes in indoor gyms are
+# used as feet — large stable platforms make moves easier, not harder. Higher-grade
+# routes do use volumes as slopey hand features, but the baseline assumption for
+# auto-scoring should be "free foot".
 HOLD_TYPE_DIFFICULTY = {
+    'Volume': 0.8,      # Mostly foot platforms in indoor settings — easier than jugs
     'Jug': 1.0,         # Large, easy to grip
-    'Volume': 2.5,      # Large geometric, usually moderate
     'Crimp': 4.5,       # Small edge, requires finger strength
     'Pocket': 5.5,      # Finger strength needed
     'Pinch': 6.5,       # Grip strength needed
@@ -167,32 +171,26 @@ class DifficultyEstimator:
         return final_score, features
 
     def _score_hold_types(self, dets):
-        """Average hold type difficulty + Volume complexity bonus.
-
-        Volumes have a low base score (2.5) because they're geometrically large/easy to
-        grab, but their *presence* adds 3D-movement complexity (body-position moves,
-        foot placements, often crux features). So we add a small additive bonus per
-        Volume on top of the average — caps at +1.0 to avoid runaway inflation.
-        """
+        """Average hold type difficulty. Unknown = mean of known types."""
         scores = []
-        n_volumes = 0
         for d in dets:
             name = d.get('class_name', 'Unknown')
             scores.append(HOLD_TYPE_DIFFICULTY.get(name, _UNKNOWN_DIFFICULTY))
-            if name == 'Volume':
-                n_volumes += 1
-        base = float(np.mean(scores))
-        volume_bonus = min(1.0, 0.4 * n_volumes)
-        return min(10.0, base + volume_bonus)
+        return float(np.mean(scores))
 
     def _score_hold_size_ratio(self, dets):
         """
-        Size VARIATION among holds (not absolute size).
+        Size VARIATION among gripping holds (not absolute size).
         Mixed sizes = harder (requires adapting grip).
         All same size = easier.
+
+        Volumes are excluded — they're structural features, not grip variations.
+        Including them would falsely inflate variance for any route with a volume.
         """
         areas = []
         for d in dets:
+            if d.get('class_name') == 'Volume':
+                continue
             bbox = d['bbox']
             area = max(1, (bbox[2] - bbox[0]) * (bbox[3] - bbox[1]))
             areas.append(area)
