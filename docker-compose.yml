@@ -23,9 +23,6 @@ services:
       - LANG=C.UTF-8
       - LC_ALL=C.UTF-8
 
-    # Launch into Jupyter inside the mounted repo.
-    command: ["/workspace/scripts/start_jupyter.sh"]
-
     # Keep container attached for interactive notebook use.
     stdin_open: true
     tty: true
