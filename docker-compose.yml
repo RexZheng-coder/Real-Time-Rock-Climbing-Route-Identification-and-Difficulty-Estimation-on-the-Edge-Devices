@@ -1,10 +1,9 @@
-version: '3.8'
-
 services:
   rcri:
     build: .
     image: rcri:jetson
     container_name: rcri-jetson
+    working_dir: /workspace/rcri
 
     # GPU support for Jetson
     runtime: nvidia
@@ -13,10 +12,9 @@ services:
     ports:
       - "8888:8888"
 
-    # Persist outputs and optionally mount data if you use local media files.
+    # Mount the repo where the Jetson notebook expects it.
     volumes:
-      - ./outputs:/workspace/outputs
-      - ./data:/workspace/data:ro
+      - .:/workspace/rcri
 
     # Environment variables
     environment:
@@ -25,7 +23,10 @@ services:
       - LANG=C.UTF-8
       - LC_ALL=C.UTF-8
 
-    # Keep container running
+    # Launch into Jupyter inside the mounted repo.
+    command: ["/workspace/scripts/start_jupyter.sh"]
+
+    # Keep container attached for interactive notebook use.
     stdin_open: true
     tty: true
 
