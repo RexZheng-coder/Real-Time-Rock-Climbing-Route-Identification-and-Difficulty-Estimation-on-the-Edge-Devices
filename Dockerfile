@@ -4,12 +4,15 @@
 #   docker build -t rcri:jetson .
 #
 # Run Jupyter:
-#   docker run --rm -it --runtime nvidia -p 8888:8888 rcri:jetson
+#   docker run --rm -it --runtime nvidia -p 8888:8888 \
+#     -v $(pwd):/workspace/rcri -w /workspace/rcri \
+#     rcri:jetson
 #
 # Run ONNX-only realtime inference:
 #   docker run --rm -it --runtime nvidia --device /dev/video0:/dev/video0 \
+#     -v $(pwd):/workspace/rcri -w /workspace/rcri \
 #     rcri:jetson python3 scripts/jetson_inference_lite.py \
-#     --source 0 --model weights/models/yolov8n_fast/best.onnx
+#     --source 0 --model weights/jetson/hold_n_320.onnx
 
 FROM nvcr.io/nvidia/l4t-ml:r32.7.1-py3
 
@@ -65,4 +68,4 @@ EXPOSE 8888
 
 # Default to a Jupyter environment, since the full Streamlit UI depends on
 # ultralytics and Python >= 3.8, which this Jetson base image does not provide.
-CMD ["/bin/bash", "-lc", "if command -v jupyter-lab >/dev/null 2>&1; then exec jupyter-lab --ip=0.0.0.0 --port=8888 --no-browser --allow-root --NotebookApp.token= --NotebookApp.password= --NotebookApp.allow_origin='*'; else exec jupyter-notebook --ip=0.0.0.0 --port=8888 --no-browser --allow-root --NotebookApp.token= --NotebookApp.password= --NotebookApp.allow_origin='*'; fi"]
+CMD ["/workspace/scripts/start_jupyter.sh"]

@@ -3,7 +3,12 @@
 
 set -euo pipefail
 
-PROJECT_DIR="${PROJECT_DIR:-$(cd "$(dirname "$0")/.." && pwd)}"
+DEFAULT_PROJECT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+if [[ -d /workspace/rcri ]]; then
+  PROJECT_DIR="${PROJECT_DIR:-/workspace/rcri}"
+else
+  PROJECT_DIR="${PROJECT_DIR:-$DEFAULT_PROJECT_DIR}"
+fi
 cd "$PROJECT_DIR"
 
 echo "Starting Jupyter..."
