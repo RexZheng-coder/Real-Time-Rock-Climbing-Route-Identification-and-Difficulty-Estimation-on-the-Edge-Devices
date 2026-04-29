@@ -59,6 +59,7 @@ COPY notebooks/ /workspace/notebooks/
 
 # Create outputs directory and a generic ONNX alias used by Jetson helper scripts.
 RUN mkdir -p /workspace/outputs && \
+    chmod +x /workspace/scripts/start_jupyter.sh && \
     if [ -f /workspace/weights/models/yolov8n_fast/best.onnx ] && [ ! -e /workspace/weights/best.onnx ]; then \
         ln -s models/yolov8n_fast/best.onnx /workspace/weights/best.onnx; \
     fi
@@ -68,4 +69,4 @@ EXPOSE 8888
 
 # Default to a Jupyter environment, since the full Streamlit UI depends on
 # ultralytics and Python >= 3.8, which this Jetson base image does not provide.
-CMD ["/workspace/scripts/start_jupyter.sh"]
+CMD ["/bin/bash", "-lc", "if [ -d /workspace/rcri ]; then cd /workspace/rcri; else cd /workspace; fi; if command -v jupyter-lab >/dev/null 2>&1; then exec jupyter-lab --ip=0.0.0.0 --port=8888 --no-browser --allow-root --NotebookApp.token= --NotebookApp.password= --NotebookApp.allow_origin='*'; else exec jupyter-notebook --ip=0.0.0.0 --port=8888 --no-browser --allow-root --NotebookApp.token= --NotebookApp.password= --NotebookApp.allow_origin='*'; fi"]
