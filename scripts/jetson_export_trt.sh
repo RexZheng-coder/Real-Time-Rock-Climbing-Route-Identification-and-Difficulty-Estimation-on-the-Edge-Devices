@@ -25,8 +25,11 @@ if [[ "${2:-}" == "fp32" ]]; then PRECISION_FLAG=""; fi
 
 convert () {
     local name="$1"
-    local onnx="$WEIGHTS_DIR/${name}_n_320.onnx"
-    local engine="$WEIGHTS_DIR/${name}_n_320.engine"
+    # "class" is shorthand for the 6-class file shipped in weights/jetson.
+    local stem="${name}_n_320"
+    [[ "$name" == "class" ]] && stem="class6_n_320"
+    local onnx="$WEIGHTS_DIR/${stem}.onnx"
+    local engine="$WEIGHTS_DIR/${stem}.engine"
     if [[ ! -f "$onnx" ]]; then
         echo "skip $name: $onnx not found"
         return

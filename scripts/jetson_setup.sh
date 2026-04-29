@@ -73,7 +73,9 @@ fi
 # 4. ONNX sanity + optional TRT conversion
 # ----------------------------------------------------------------------------
 step "4/5  Verifying ONNX models"
-for f in weights/jetson/hold_n_320.onnx weights/jetson/class_n_320.onnx; do
+# class6 is the 6-class classifier (Crimp/Jug/Pinch/Pocket/Sloper/Volume).
+# class_n_320.onnx is the older 5-class model and is optional (kept for back-compat).
+for f in weights/jetson/hold_n_320.onnx weights/jetson/class6_n_320.onnx; do
     if [[ -f "$f" ]]; then
         ok "$f ($(du -h "$f" | cut -f1))"
     else
@@ -85,11 +87,12 @@ done
 python3 -c "
 import onnxruntime as ort
 import numpy as np
-for p in ['weights/jetson/hold_n_320.onnx', 'weights/jetson/class_n_320.onnx']:
+for p in ['weights/jetson/hold_n_320.onnx', 'weights/jetson/class6_n_320.onnx']:
     s = ort.InferenceSession(p, providers=['CUDAExecutionProvider', 'CPUExecutionProvider'])
     print(f'  {p}: {s.get_providers()[0]}')
     y = s.run(None, {s.get_inputs()[0].name: np.zeros([1,3,320,320], np.float32)})[0]
-    print(f'    output shape: {y.shape}')
+    nc = y.shape[1] - 4
+    print(f'    output shape: {y.shape}  (nc={nc})')
 "
 ok "ONNX models load and run"
 
@@ -132,6 +135,12 @@ fi
 echo
 echo "========================================"
 echo "  Setup complete. Run live inference:"
+echo "    # webcam, 6-class classifier (best for the demo)"
+echo "    python3 scripts/jetson_inference_lite.py \\"
+echo "        --model weights/jetson/class6_n_320.onnx \\"
+echo "        --source 0 --conf 0.25"
+echo
+echo "    # or the hold-only detector (max recall)"
 echo "    python3 scripts/jetson_inference_lite.py \\"
 echo "        --model weights/jetson/hold_n_320.onnx \\"
 echo "        --source 0 --conf 0.2"

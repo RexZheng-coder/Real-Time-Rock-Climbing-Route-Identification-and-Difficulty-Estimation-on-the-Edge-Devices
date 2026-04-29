@@ -28,15 +28,23 @@ ROOT = Path(__file__).parent
 sys.path.insert(0, str(ROOT))
 
 
-CLASS_NAMES = ['Crimp', 'Jug', 'Pinch', 'Pocket', 'Sloper']
+# Class names are inferred from the loaded model (model.names) — supports
+# 1-class hold detector, 5-class classifier, or 6-class (with Volume).
+CLASS_NAME_PRESETS = {
+    1: ['Hold'],
+    5: ['Crimp', 'Jug', 'Pinch', 'Pocket', 'Sloper'],
+    6: ['Crimp', 'Jug', 'Pinch', 'Pocket', 'Sloper', 'Volume'],
+}
 
 # BGR colors for each hold type
 HOLD_COLORS = {
-    'Crimp': (0, 128, 255),
-    'Jug': (255, 128, 0),
-    'Pinch': (0, 0, 255),
+    'Hold':   (0, 200, 0),
+    'Crimp':  (0, 128, 255),
+    'Jug':    (255, 128, 0),
+    'Pinch':  (0, 0, 255),
     'Pocket': (0, 200, 0),
     'Sloper': (255, 0, 180),
+    'Volume': (0, 200, 200),
 }
 
 
@@ -59,6 +67,17 @@ class JetsonInference:
         self.model = YOLO(model_path)
         self.conf = conf
         self.imgsz = imgsz
+
+        # Resolve class names from the model itself (works for .pt/.onnx/.engine
+        # exported by ultralytics). Fall back to a preset by count, then to cls_N.
+        names_attr = getattr(self.model, 'names', None) or {}
+        if isinstance(names_attr, dict):
+            self.class_names = [names_attr[i] for i in sorted(names_attr)]
+        else:
+            self.class_names = list(names_attr)
+        if not self.class_names:
+            self.class_names = CLASS_NAME_PRESETS.get(5, [])
+        print(f"  classes ({len(self.class_names)}): {self.class_names}")
 
         # Warmup
         dummy = np.zeros((imgsz, imgsz, 3), dtype=np.uint8)
@@ -86,7 +105,7 @@ class JetsonInference:
         for box in results[0].boxes:
             x1, y1, x2, y2 = box.xyxy[0].cpu().numpy().astype(int)
             cls_id = int(box.cls)
-            name = CLASS_NAMES[cls_id] if cls_id < len(CLASS_NAMES) else f'Class_{cls_id}'
+            name = self.class_names[cls_id] if cls_id < len(self.class_names) else f'Class_{cls_id}'
             detections.append({
                 'bbox': [int(x1), int(y1), int(x2), int(y2)],
                 'confidence': float(box.conf),
@@ -138,7 +157,7 @@ class JetsonInference:
         # Top-left stats panel
         counts = Counter(d['class_name'] for d in detections)
         panel_lines = [f"FPS: {fps:.1f}  Holds: {len(detections)}"]
-        for name in CLASS_NAMES:
+        for name in self.class_names:
             c = counts.get(name, 0)
             if c > 0:
                 panel_lines.append(f"  {name}: {c}")
@@ -228,7 +247,7 @@ def main():
     parser = argparse.ArgumentParser(description="RCRI Jetson real-time inference")
     parser.add_argument('--source', type=str, default='0',
                         help='Camera ID (0,1,...) or video file path')
-    parser.add_argument('--model', type=str, default='weights/best_class_n.pt',
+    parser.add_argument('--model', type=str, default='weights/best_6class_n.pt',
                         help='Model path (.pt, .onnx, or .engine for TensorRT)')
     parser.add_argument('--output', type=str, default=None,
                         help='Output video path (optional)')
