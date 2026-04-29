@@ -49,9 +49,6 @@ runs/
 *.mp4
 outputs/
 
-# Test images
-myowntest/
-
 # IDE and OS
 .DS_Store
 .vscode/
