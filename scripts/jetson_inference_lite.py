@@ -310,30 +310,110 @@ class MergedEngine:
         self.conf = primary.conf
 
     def detect(self, frame):
+        """Union of both detectors with cross-NMS."""
         prim = self.primary.detect(frame)
         sec = self.secondary.detect(frame)
-        out = []
-        for d in prim:
-            if d['class_name'] in self.keep_classes:
-                out.append(d)
-                continue
-            if d['class_name'] != self.relabel_class:
-                # primary returned something we don't know how to relabel;
-                # keep as-is.
-                out.append(d)
-                continue
-            best_iou, best = 0.0, None
-            for s in sec:
-                i = _iou_xyxy(d['bbox'], s['bbox'])
-                if i > best_iou:
-                    best_iou, best = i, s
-            if best is not None and best_iou >= self.iou_threshold:
-                out.append({**d, 'class_name': best['class_name'],
-                            'class_id': best['class_id']})
+        candidates = list(sec)
+        for p in prim:
+            if p['class_name'] in self.keep_classes:
+                candidates.append(p)
+            elif p['class_name'] == self.relabel_class:
+                if not any(_iou_xyxy(p['bbox'], s['bbox']) >= self.iou_threshold for s in sec):
+                    candidates.append({**p, 'class_name': self.unknown_label, 'class_id': -1})
             else:
-                out.append({**d, 'class_name': self.unknown_label,
-                            'class_id': -1})
-        return out
+                candidates.append(p)
+        candidates.sort(key=lambda d: -d['confidence'])
+        kept = []
+        for c in candidates:
+            if not any(_iou_xyxy(c['bbox'], k['bbox']) > 0.5 for k in kept):
+                kept.append(c)
+        return kept
+
+
+class TwoStageEngine:
+    """3-stage merge that mirrors app.py:
+      Stage 1 = hold detector (1-class) -> all hold boxes
+      Stage 2 = 5-class classifier      -> Crimp/Jug/Pinch/Pocket/Sloper boxes
+      Stage 3 = volume detector         -> Volume boxes (filtered by size)
+
+    For each Stage 1 box, look up the best-IoU box in Stage 3 first, then
+    Stage 2; fall back to "Unknown" if neither matches.
+
+    Volume size filter (key for camera scenes): a small Volume detection from
+    the volume model is almost always a false positive. We compute the median
+    Stage 1 hold size and only keep Volume boxes whose shorter side is at
+    least `volume_min_ratio` x that median (and at least 4% of the frame's
+    short side).
+    """
+
+    def __init__(self, stage1, classifier, volume_detector, iou_threshold=0.3,
+                 volume_min_ratio=2.0, volume_class_name='Volume',
+                 unknown_label='Unknown'):
+        self.stage1 = stage1
+        self.classifier = classifier
+        self.volume_detector = volume_detector
+        self.iou_threshold = iou_threshold
+        self.volume_min_ratio = volume_min_ratio
+        self.volume_class_name = volume_class_name
+        self.unknown_label = unknown_label
+        self.conf = stage1.conf
+        self.imgsz = getattr(stage1, 'imgsz', 416)
+        names = list(classifier.class_names) + [volume_class_name, unknown_label]
+        self.class_names = list(dict.fromkeys(names))
+
+    def detect(self, frame):
+        h, w = frame.shape[:2]
+        hold_dets = self.stage1.detect(frame)
+        class_dets = self.classifier.detect(frame)
+        volume_raw = self.volume_detector.detect(frame)
+
+        # Volume size threshold: keyed off Stage 1 median hold size.
+        if hold_dets:
+            dims = [min(d['bbox'][2] - d['bbox'][0], d['bbox'][3] - d['bbox'][1])
+                    for d in hold_dets]
+            median_hold = float(np.median(dims))
+        else:
+            median_hold = max(20.0, min(h, w) * 0.02)
+        volume_min_dim = max(median_hold * self.volume_min_ratio,
+                             min(h, w) * 0.04)
+
+        volume_dets = []
+        for v in volume_raw:
+            if v['class_name'] != self.volume_class_name:
+                continue
+            bb = v['bbox']
+            if min(bb[2] - bb[0], bb[3] - bb[1]) < volume_min_dim:
+                continue
+            volume_dets.append(v)
+
+        merged = []
+        for hdet in hold_dets:
+            # Best Volume match
+            best_vol_iou, best_vol = 0.0, None
+            for v in volume_dets:
+                iou = _iou_xyxy(hdet['bbox'], v['bbox'])
+                if iou > best_vol_iou:
+                    best_vol_iou, best_vol = iou, v
+            # Best 5-class match
+            best_cls_iou, best_cls = 0.0, None
+            for c in class_dets:
+                iou = _iou_xyxy(hdet['bbox'], c['bbox'])
+                if iou > best_cls_iou:
+                    best_cls_iou, best_cls = iou, c
+
+            # Priority: Volume > 5-class > Unknown
+            if best_vol_iou >= self.iou_threshold and best_vol is not None:
+                merged.append({**hdet, 'class_name': self.volume_class_name,
+                               'confidence': best_vol['confidence'],
+                               'class_id': best_vol.get('class_id', -1)})
+            elif best_cls_iou >= self.iou_threshold and best_cls is not None:
+                merged.append({**hdet, 'class_name': best_cls['class_name'],
+                               'confidence': best_cls['confidence'],
+                               'class_id': best_cls['class_id']})
+            else:
+                merged.append({**hdet, 'class_name': self.unknown_label,
+                               'class_id': -1})
+        return merged
 
     # Reuse the LiteInference draw/run methods so the rest of the script
     # treats MergedEngine like any other engine.
@@ -512,6 +592,9 @@ class LiteInference:
 TRTInference.draw = LiteInference.draw
 TRTInference.run = LiteInference.run
 MergedEngine.draw = LiteInference.draw
+MergedEngine.run = LiteInference.run
+TwoStageEngine.draw = LiteInference.draw
+TwoStageEngine.run = LiteInference.run
 MergedEngine.run = LiteInference.run
 
 
