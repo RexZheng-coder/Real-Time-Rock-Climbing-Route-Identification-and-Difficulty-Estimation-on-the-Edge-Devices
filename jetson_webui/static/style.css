@@ -246,6 +246,12 @@ code {
   margin: 0;
 }
 
+.panel-form .panel-head h2,
+.panel-catalog .panel-head h2 {
+  font-size: clamp(1.7rem, 3vw, 2.25rem);
+  line-height: 1.05;
+}
+
 .form-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -286,9 +292,18 @@ code {
   margin-right: 10px;
   border: none;
   border-radius: 12px;
-  padding: 8px 10px;
+  height: 36px;
+  padding: 0 12px;
   background: rgba(255, 255, 255, 0.14);
   color: #fff;
+  font: inherit;
+  font-weight: 700;
+  vertical-align: middle;
+}
+
+.field-file input[type="file"] {
+  padding: 5px 12px 5px 8px;
+  line-height: 36px;
 }
 
 .field-file,
@@ -300,6 +315,7 @@ code {
 
 .field-toggle {
   align-items: center;
+  align-content: center;
   grid-template-columns: 1fr auto;
   column-gap: 10px;
   min-height: 48px;
@@ -309,9 +325,16 @@ code {
   background: rgba(255, 255, 255, 0.06);
 }
 
+.field-toggle span {
+  min-height: 0;
+  line-height: 1;
+}
+
 .field-toggle input {
   width: 18px;
   height: 18px;
+  margin: 0;
+  justify-self: end;
 }
 
 .button-primary {
@@ -467,7 +490,7 @@ code {
 
 .catalog-stack {
   display: grid;
-  gap: 18px;
+  gap: 14px;
   max-height: 72vh;
   overflow: auto;
   padding-right: 4px;
@@ -475,22 +498,27 @@ code {
 
 .catalog-section {
   display: grid;
-  gap: 10px;
+  gap: 8px;
 }
 
 .catalog-section-head h3 {
   margin: 0;
-  font-size: 1rem;
+  font-size: 0.96rem;
+  line-height: 1.15;
+}
+
+.catalog-section-head p {
+  display: none;
 }
 
 .catalog-list {
   display: grid;
-  gap: 10px;
+  gap: 9px;
 }
 
 .model-card {
-  padding: 14px;
-  border-radius: 18px;
+  padding: 12px;
+  border-radius: 16px;
   background: rgba(255, 255, 255, 0.05);
   border: 1px solid rgba(255, 255, 255, 0.08);
 }
@@ -504,28 +532,31 @@ code {
 .model-card-head {
   display: flex;
   justify-content: space-between;
-  gap: 12px;
-  align-items: start;
+  gap: 10px;
+  align-items: flex-start;
 }
 
 .model-card h4 {
   margin: 0;
-  font-size: 1rem;
-  line-height: 1.2;
+  font-size: 0.92rem;
+  line-height: 1.22;
+  overflow-wrap: anywhere;
 }
 
 .model-family {
-  padding: 5px 9px;
+  flex: 0 0 auto;
+  padding: 4px 8px;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.12);
-  font-size: 0.74rem;
+  font-size: 0.68rem;
   font-weight: 800;
   white-space: nowrap;
 }
 
 .model-capability {
-  margin: 10px 0 0;
-  font-size: 0.88rem;
+  margin: 8px 0 0;
+  font-size: 0.8rem;
+  line-height: 1.35;
   font-weight: 700;
 }
 
@@ -536,8 +567,19 @@ code {
 }
 
 .badge {
+  min-height: 28px;
   background: rgba(24, 32, 38, 0.08);
   border: 1px solid rgba(24, 32, 38, 0.08);
+}
+
+.model-card .badge-row {
+  gap: 7px;
+  margin-top: 10px;
+}
+
+.model-card .badge {
+  padding: 5px 9px;
+  font-size: 0.74rem;
 }
 
 .panel-form .badge,
