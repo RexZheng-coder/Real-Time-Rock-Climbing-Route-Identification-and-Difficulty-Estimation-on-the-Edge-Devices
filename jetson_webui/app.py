@@ -4,6 +4,7 @@ import importlib.util
 import json
 import re
 import sys
+import threading
 import time
 import uuid
 from collections import Counter, deque
@@ -37,6 +38,8 @@ from route_visualizer import RouteVisualizer  # noqa: E402
 
 
 _TORCH_YOLO_AVAILABLE = importlib.util.find_spec("ultralytics") is not None
+_REALTIME_LOCK = threading.Lock()
+_ACTIVE_REALTIME_STOP = None
 
 ALLOWED_EXTENSIONS = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
 COLOR_PALETTE = {
@@ -142,6 +145,11 @@ def create_app() -> Flask:
             mimetype="multipart/x-mixed-replace; boundary=frame",
             headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0"},
         )
+
+    @app.route("/realtime/stop", methods=["POST"])
+    def stop_realtime():
+        stop_active_realtime_stream()
+        return Response(status=204)
 
     return app
 
@@ -752,7 +760,43 @@ def build_color_recognizer(white_balance: bool, color_conf: float) -> ColorRecog
     return recognizer
 
 
+def register_realtime_stream():
+    global _ACTIVE_REALTIME_STOP
+    stop_event = threading.Event()
+    with _REALTIME_LOCK:
+        if _ACTIVE_REALTIME_STOP is not None:
+            _ACTIVE_REALTIME_STOP.set()
+        _ACTIVE_REALTIME_STOP = stop_event
+    return stop_event
+
+
+def stop_active_realtime_stream():
+    with _REALTIME_LOCK:
+        if _ACTIVE_REALTIME_STOP is not None:
+            _ACTIVE_REALTIME_STOP.set()
+
+
+def unregister_realtime_stream(stop_event):
+    global _ACTIVE_REALTIME_STOP
+    with _REALTIME_LOCK:
+        if _ACTIVE_REALTIME_STOP is stop_event:
+            _ACTIVE_REALTIME_STOP = None
+
+
 def generate_realtime_stream(config: Dict[str, object], model_registry: Dict[str, Dict[str, object]]):
+    stop_event = register_realtime_stream()
+    try:
+        for frame in generate_realtime_frames(config, model_registry, stop_event):
+            yield frame
+    finally:
+        unregister_realtime_stream(stop_event)
+
+
+def generate_realtime_frames(
+    config: Dict[str, object],
+    model_registry: Dict[str, Dict[str, object]],
+    stop_event,
+):
     model_key = config["model_key"]
     width = int(config["width"])
     height = int(config["height"])
@@ -790,7 +834,7 @@ def generate_realtime_stream(config: Dict[str, object], model_registry: Dict[str
     min_frame_interval = 1.0 / max(1.0, float(config["max_fps"]))
 
     try:
-        while True:
+        while not stop_event.is_set():
             started_at = time.time()
             ok, frame = cap.read()
             if not ok or frame is None:

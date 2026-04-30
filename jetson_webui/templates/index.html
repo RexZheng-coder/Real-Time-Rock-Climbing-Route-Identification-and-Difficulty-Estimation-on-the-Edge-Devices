@@ -461,6 +461,24 @@
       const status = document.getElementById("stream-status");
       const start = document.getElementById("start-stream");
       const stop = document.getElementById("stop-stream");
+      let streamRunning = false;
+
+      const stopStream = async () => {
+        if (!streamRunning) {
+          return;
+        }
+        streamRunning = false;
+        stream.removeAttribute("src");
+        stream.classList.remove("is-live");
+        placeholder.classList.remove("is-hidden");
+        status.textContent = "Stopping stream and releasing camera...";
+        try {
+          await fetch("{{ url_for('stop_realtime') }}", { method: "POST", keepalive: true });
+          status.textContent = "Stream stopped. Camera released.";
+        } catch (error) {
+          status.textContent = "Stream stopped in browser. If the camera stays busy, wait a few seconds and retry.";
+        }
+      };
 
       const activate = (mode) => {
         tabs.forEach((tab) => tab.classList.toggle("is-active", tab.dataset.modeTarget === mode));
@@ -472,21 +490,19 @@
         tab.addEventListener("click", () => activate(tab.dataset.modeTarget));
       });
 
-      start.addEventListener("click", () => {
+      start.addEventListener("click", async () => {
+        await stopStream();
         const params = new URLSearchParams(new FormData(form));
         params.set("_", Date.now().toString());
         stream.src = `${stream.dataset.feedUrl}?${params.toString()}`;
+        streamRunning = true;
         stream.classList.add("is-live");
         placeholder.classList.add("is-hidden");
         status.textContent = "Live stream running. Stop it before changing model/camera settings.";
       });
 
-      stop.addEventListener("click", () => {
-        stream.removeAttribute("src");
-        stream.classList.remove("is-live");
-        placeholder.classList.remove("is-hidden");
-        status.textContent = "Stream stopped.";
-      });
+      stop.addEventListener("click", stopStream);
+      window.addEventListener("beforeunload", stopStream);
 
       activate(window.location.hash === "#realtime-inference" ? "realtime" : "image");
     })();
