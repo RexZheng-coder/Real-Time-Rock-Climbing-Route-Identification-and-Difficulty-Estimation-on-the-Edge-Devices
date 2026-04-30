@@ -38,9 +38,32 @@ Then open:
 http://<jetson-ip>:5001
 ```
 
+## Realtime camera
+
+The browser UI includes a `Realtime Camera` tab.
+
+- Mac built-in or USB camera: choose `Auto / Mac / USB`, camera ID `0`
+- Jetson Nano USB camera: choose `USB / V4L2 Index`, camera ID `0`
+- Jetson Nano CSI ribbon camera: choose `Jetson CSI Camera`, sensor ID `0`
+
+If you run inside Docker and want a USB camera, expose the camera device:
+
+```bash
+sudo docker run --rm -it --name rcri-jetson --runtime nvidia -p 5001:5001 --device /dev/video0 -v $(pwd):/workspace/rcri -w /workspace/rcri rcri:jetson python3 jetson_webui/app.py
+```
+
+For a Jetson CSI ribbon camera, Argus/GStreamer usually needs a more permissive container:
+
+```bash
+sudo docker run --rm -it --name rcri-jetson --runtime nvidia --network host --privileged -v /tmp/argus_socket:/tmp/argus_socket -v $(pwd):/workspace/rcri -w /workspace/rcri rcri:jetson python3 jetson_webui/app.py
+```
+
 ## Notes
 
 - Uploads are stored under `jetson_webui/runtime/uploads/`
 - Analysis outputs are stored under `jetson_webui/runtime/results/`
-- The UI prefers `weights/jetson/class6_n_320.*` or `class_n_320.*` for route and difficulty analysis
+- The model catalog scans `weights/*.pt` and deployable `weights/jetson/*.{onnx,engine}` only
+- Root-level `.pt` models are supported for local testing when `ultralytics` is installed
+- On Jetson Nano / JetPack 4, prefer `weights/jetson/*.onnx` or TensorRT `.engine` files because modern `ultralytics` does not target Python 3.6
+- The UI prefers full route models or merged Hold+Volume + 5-class stacks for route and difficulty analysis
 - `hold_n_320.*` still works, but route difficulty will be less informative because hold type labels are unavailable

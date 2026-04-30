@@ -2,17 +2,20 @@ from __future__ import annotations
 
 import base64
 import copy
+import importlib.util
 import json
+import re
 import sys
+import time
 import uuid
-from collections import Counter
+from collections import Counter, deque
 from functools import lru_cache
 from pathlib import Path
-from typing import Dict, List, Tuple
+from typing import Dict, Iterable, List, Optional, Tuple
 
 import cv2
 import numpy as np
-from flask import Flask, render_template, request
+from flask import Flask, Response, render_template, request, stream_with_context
 from werkzeug.utils import secure_filename
 
 
@@ -27,12 +30,15 @@ for directory in (UPLOAD_ROOT, RESULT_ROOT):
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 
+import jetson_inference_lite as jetson_lite  # noqa: E402
 from color_recognizer import ColorRecognizer  # noqa: E402
 from difficulty_estimator import DifficultyEstimator, GradeMapper, WALL_ANGLE_OPTIONS  # noqa: E402
-from jetson_inference_lite import make_engine  # noqa: E402
+from jetson_inference_lite import MergedEngine, _ORT_AVAILABLE, _TRT_AVAILABLE, make_engine  # noqa: E402
 from route_aggregator import RouteAggregator  # noqa: E402
 from route_visualizer import RouteVisualizer  # noqa: E402
 
+
+_TORCH_YOLO_AVAILABLE = importlib.util.find_spec("ultralytics") is not None
 
 ALLOWED_EXTENSIONS = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
 COLOR_PALETTE = {
@@ -55,38 +61,35 @@ FEATURE_LABELS = {
     "lateral_span": "Lateral Span",
     "continuity": "Continuity",
 }
-
-
-def discover_models() -> Dict[str, Dict[str, str]]:
-    candidates = [
-        ("class6_engine", "6-Class TensorRT", "weights/jetson/class6_n_320.engine", "Best for route + difficulty if exported on Jetson."),
-        ("class6_onnx", "6-Class ONNX", "weights/jetson/class6_n_320.onnx", "Recommended default for route + difficulty."),
-        ("class_engine", "5-Class TensorRT", "weights/jetson/class_n_320.engine", "Fast route analysis without Volume class."),
-        ("class_onnx", "5-Class ONNX", "weights/jetson/class_n_320.onnx", "Good fallback when 6-class is unavailable."),
-        ("hold_engine", "Hold-Only TensorRT", "weights/jetson/hold_n_320.engine", "Fastest detection-only mode."),
-        ("hold_onnx", "Hold-Only ONNX", "weights/jetson/hold_n_320.onnx", "Detection-only fallback."),
-    ]
-    available = {}
-    for key, label, rel_path, description in candidates:
-        full_path = REPO_ROOT / rel_path
-        if full_path.exists():
-            available[key] = {
-                "label": label,
-                "path": rel_path,
-                "description": description,
-            }
-    return available
-
-
-MODEL_OPTIONS = discover_models()
-DEFAULT_MODEL_KEY = next(
-    (
-        key
-        for key in ("class6_engine", "class6_onnx", "class_engine", "class_onnx", "hold_engine", "hold_onnx")
-        if key in MODEL_OPTIONS
-    ),
-    next(iter(MODEL_OPTIONS), ""),
-)
+FAMILY_META = {
+    "merged": {
+        "title": "Merged Pipelines",
+        "subtitle": "Volume-aware stacks that combine a hold+volume detector with a 5-class classifier.",
+    },
+    "full": {
+        "title": "Full Route Models",
+        "subtitle": "Single-pass route models, including Jetson exports and root-level training .pt weights.",
+    },
+    "classifier": {
+        "title": "Classifier Models",
+        "subtitle": "5-class hold classifiers for Crimp / Jug / Pinch / Pocket / Sloper labeling.",
+    },
+    "primary": {
+        "title": "Primary Detectors",
+        "subtitle": "Hold-only or Hold+Volume detectors for quick overlays and merged pipeline inputs.",
+    },
+    "legacy": {
+        "title": "Other Weights",
+        "subtitle": "Compatible root-level weights that do not match the standard RCRI naming pattern.",
+    },
+}
+FAMILY_ORDER = {
+    "merged": 0,
+    "full": 1,
+    "classifier": 2,
+    "primary": 3,
+    "legacy": 4,
+}
 
 
 def create_app() -> Flask:
@@ -95,42 +98,59 @@ def create_app() -> Flask:
 
     @app.route("/", methods=["GET", "POST"])
     def index():
-        form_data = default_form_data()
+        model_registry, model_sections = get_model_catalog()
+        default_key = choose_default_model_key(model_registry)
+        form_data = default_form_data(default_key)
+        realtime_form = extract_realtime_data(request.args, default_key)
         analysis = None
         error = None
 
         if request.method == "POST":
-            form_data = extract_form_data(request)
+            form_data = extract_form_data(request, default_key)
             upload = request.files.get("image")
 
             try:
-                if not MODEL_OPTIONS:
-                    raise RuntimeError("No Jetson ONNX or TensorRT models were found under weights/jetson/.")
+                if not model_registry:
+                    raise RuntimeError("No compatible models were found for jetson_webui.")
                 if upload is None or not upload.filename:
                     raise ValueError("Please choose an image to analyze.")
                 if Path(upload.filename).suffix.lower() not in ALLOWED_EXTENSIONS:
                     raise ValueError("Unsupported file type. Use jpg, jpeg, png, bmp, or webp.")
-
-                analysis = analyze_upload(upload, form_data)
+                analysis = analyze_upload(upload, form_data, model_registry)
             except Exception as exc:
                 error = str(exc)
 
         return render_template(
             "index.html",
-            model_options=MODEL_OPTIONS,
+            model_registry=model_registry,
+            model_sections=model_sections,
             wall_angles=list(WALL_ANGLE_OPTIONS.keys()),
-            default_model_key=DEFAULT_MODEL_KEY,
+            default_model_key=default_key,
             form_data=form_data,
             analysis=analysis,
             error=error,
+            runtime_summary=build_runtime_summary(model_registry),
+            realtime_form=realtime_form,
+        )
+
+    @app.route("/realtime/feed")
+    def video_feed():
+        model_registry, _ = get_model_catalog()
+        default_key = choose_default_model_key(model_registry)
+        realtime_form = extract_realtime_data(request.args, default_key)
+
+        return Response(
+            stream_with_context(generate_realtime_stream(realtime_form, model_registry)),
+            mimetype="multipart/x-mixed-replace; boundary=frame",
+            headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0"},
         )
 
     return app
 
 
-def default_form_data() -> Dict[str, object]:
+def default_form_data(default_key: str) -> Dict[str, object]:
     return {
-        "model_key": DEFAULT_MODEL_KEY,
+        "model_key": default_key,
         "conf": 0.20,
         "color_conf": 0.25,
         "min_holds": 3,
@@ -140,9 +160,9 @@ def default_form_data() -> Dict[str, object]:
     }
 
 
-def extract_form_data(req) -> Dict[str, object]:
-    data = default_form_data()
-    data["model_key"] = req.form.get("model_key", DEFAULT_MODEL_KEY)
+def extract_form_data(req, default_key: str) -> Dict[str, object]:
+    data = default_form_data(default_key)
+    data["model_key"] = req.form.get("model_key", default_key)
     data["conf"] = clamp_float(req.form.get("conf"), 0.20, 0.01, 0.90)
     data["color_conf"] = clamp_float(req.form.get("color_conf"), 0.25, 0.01, 0.99)
     data["min_holds"] = int(clamp_float(req.form.get("min_holds"), 3, 1, 20))
@@ -154,6 +174,32 @@ def extract_form_data(req) -> Dict[str, object]:
     return data
 
 
+def default_realtime_data(default_key: str) -> Dict[str, object]:
+    return {
+        "model_key": default_key,
+        "conf": 0.20,
+        "camera_mode": "auto",
+        "camera_id": 0,
+        "width": 640,
+        "height": 480,
+        "max_fps": 8,
+    }
+
+
+def extract_realtime_data(req_args, default_key: str) -> Dict[str, object]:
+    data = default_realtime_data(default_key)
+    data["model_key"] = req_args.get("model_key", default_key)
+    data["conf"] = clamp_float(req_args.get("conf"), 0.20, 0.01, 0.90)
+    data["camera_mode"] = req_args.get("camera_mode", "auto")
+    if data["camera_mode"] not in {"auto", "usb", "csi"}:
+        data["camera_mode"] = "auto"
+    data["camera_id"] = int(clamp_float(req_args.get("camera_id"), 0, 0, 8))
+    data["width"] = int(clamp_float(req_args.get("width"), 640, 320, 1920))
+    data["height"] = int(clamp_float(req_args.get("height"), 480, 240, 1080))
+    data["max_fps"] = clamp_float(req_args.get("max_fps"), 8, 1, 30)
+    return data
+
+
 def clamp_float(raw_value, default: float, minimum: float, maximum: float) -> float:
     try:
         value = float(raw_value)
@@ -162,9 +208,342 @@ def clamp_float(raw_value, default: float, minimum: float, maximum: float) -> fl
     return max(minimum, min(maximum, value))
 
 
-def analyze_upload(upload, form_data: Dict[str, object]) -> Dict[str, object]:
+def build_runtime_summary(model_registry: Dict[str, Dict[str, object]]) -> Dict[str, object]:
+    families = Counter(spec["family"] for spec in model_registry.values())
+    return {
+        "onnx": sum(1 for spec in model_registry.values() if spec["backend"] == "ONNX"),
+        "trt": sum(1 for spec in model_registry.values() if spec["backend"] == "TensorRT"),
+        "pt": sum(1 for spec in model_registry.values() if spec["backend"] == "PyTorch"),
+        "merged": families.get("merged", 0),
+        "total": len(model_registry),
+        "torch_ready": _TORCH_YOLO_AVAILABLE,
+    }
+
+
+def choose_default_model_key(model_registry: Dict[str, Dict[str, object]]) -> str:
+    if not model_registry:
+        return ""
+
+    loadable_specs = [spec for spec in model_registry.values() if spec.get("is_loadable", True)]
+    candidate_specs = loadable_specs or list(model_registry.values())
+    preferred_families = [
+        ("merged", "416"),
+        ("full", "416"),
+        ("merged", "320"),
+        ("full", "320"),
+        ("classifier", "416"),
+        ("primary", "416"),
+    ]
+
+    for family, resolution in preferred_families:
+        for spec in sorted(candidate_specs, key=model_sort_key):
+            if spec["family"] == family and spec["resolution"] == resolution:
+                return spec["key"]
+
+    return sorted(candidate_specs, key=model_sort_key)[0]["key"]
+
+
+@lru_cache(maxsize=1)
+def get_model_catalog() -> Tuple[Dict[str, Dict[str, object]], List[Dict[str, object]]]:
+    single_specs = [spec for spec in (build_single_model_spec(path) for path in iter_model_paths()) if spec]
+    merged_specs = build_merged_specs(single_specs)
+    all_specs = single_specs + merged_specs
+    all_specs.sort(key=model_sort_key)
+
+    registry = {spec["key"]: spec for spec in all_specs}
+    sections = build_model_sections(all_specs)
+    return registry, sections
+
+
+def iter_model_paths() -> Iterable[str]:
+    patterns = [
+        "weights/jetson/*.onnx",
+        "weights/jetson/*.engine",
+        "weights/*.pt",
+    ]
+    seen = set()
+    for pattern in patterns:
+        for path in sorted(REPO_ROOT.glob(pattern)):
+            rel_path = path.relative_to(REPO_ROOT).as_posix()
+            if rel_path in seen:
+                continue
+            seen.add(rel_path)
+            yield rel_path
+
+
+def build_single_model_spec(rel_path: str) -> Optional[Dict[str, object]]:
+    path = REPO_ROOT / rel_path
+    suffix = path.suffix.lower()
+    if suffix == ".engine" and not _TRT_AVAILABLE:
+        return None
+    if suffix == ".onnx" and not _ORT_AVAILABLE:
+        return None
+    if suffix not in (".onnx", ".engine", ".pt"):
+        return None
+
+    info = read_model_info(path)
+    stem = path.stem.lower()
+    resolution = detect_resolution(stem, info)
+    size_code = detect_size_code(stem, info)
+    backend = detect_backend(suffix)
+    source = detect_source(rel_path, suffix)
+    is_loadable = suffix != ".pt" or _TORCH_YOLO_AVAILABLE
+    family, headline, capability, family_label = classify_model(stem, rel_path, info)
+    detail = build_model_description(family, backend, resolution, source, info, rel_path)
+
+    title_bits = [headline]
+    if size_code:
+        title_bits.append(size_code.upper())
+    if resolution != "?":
+        title_bits.append(f"{resolution}px")
+    title_bits.append(backend)
+
+    badges = [family_label, backend]
+    if resolution != "?":
+        badges.append(f"{resolution}px")
+    if source != "Jetson":
+        badges.append(source)
+    if size_code:
+        badges.append(size_code.upper())
+    if suffix == ".pt" and not _TORCH_YOLO_AVAILABLE:
+        badges.append("Needs ultralytics")
+    if info and info.get("metrics", {}).get("mAP50") is not None:
+        badges.append(f"mAP50 {info['metrics']['mAP50']:.2f}")
+
+    return {
+        "key": "single__" + slugify(rel_path),
+        "kind": "single",
+        "title": " · ".join(title_bits),
+        "headline": headline,
+        "family": family,
+        "family_label": family_label,
+        "capability": capability,
+        "backend": backend,
+        "resolution": resolution,
+        "size_code": size_code or "",
+        "source": source,
+        "is_loadable": is_loadable,
+        "rel_path": rel_path,
+        "description": detail,
+        "badges": badges,
+        "sort_hint": rel_path,
+    }
+
+
+def build_merged_specs(single_specs: List[Dict[str, object]]) -> List[Dict[str, object]]:
+    specs = []
+    primaries = [spec for spec in single_specs if spec["family"] == "primary" and "volume" in spec["rel_path"]]
+    classifiers = [spec for spec in single_specs if spec["family"] == "classifier"]
+
+    for primary in primaries:
+        for secondary in classifiers:
+            if primary["backend"] != secondary["backend"]:
+                continue
+            if not compatible_resolution(primary["resolution"], secondary["resolution"]):
+                continue
+            if primary["size_code"] and secondary["size_code"] and primary["size_code"] != secondary["size_code"]:
+                continue
+
+            resolution = primary["resolution"]
+            backend = primary["backend"]
+            size_code = primary["size_code"] or secondary["size_code"]
+            source = primary["source"] if primary["source"] == secondary["source"] else "Mixed"
+            title_bits = ["Merged Route Stack"]
+            if size_code:
+                title_bits.append(size_code.upper())
+            if resolution != "?":
+                title_bits.append(f"{resolution}px")
+            title_bits.append(backend)
+
+            specs.append(
+                {
+                    "key": "merged__" + slugify(primary["rel_path"] + "__" + secondary["rel_path"]),
+                    "kind": "merged",
+                    "family": "merged",
+                    "family_label": "Merged",
+                    "headline": "Merged Route Stack",
+                    "title": " · ".join(title_bits),
+                    "capability": "Hold+Volume primary with 5-class relabeling",
+                    "backend": backend,
+                    "resolution": resolution,
+                    "size_code": size_code,
+                    "source": source,
+                    "is_loadable": primary.get("is_loadable", True) and secondary.get("is_loadable", True),
+                    "primary_path": primary["rel_path"],
+                    "secondary_path": secondary["rel_path"],
+                    "description": (
+                        "Primary boxes come from the Hold+Volume detector, then any generic Hold box is relabeled with "
+                        "the best-overlap class from the 5-class classifier. This is the most complete route mode when "
+                        "you have separate volume and class models."
+                    ),
+                    "badges": build_merged_badges(backend, resolution, source, size_code),
+                    "sort_hint": primary["rel_path"] + secondary["rel_path"],
+                }
+            )
+
+    return specs
+
+
+def build_model_sections(all_specs: List[Dict[str, object]]) -> List[Dict[str, object]]:
+    sections = []
+    for family in ("merged", "full", "classifier", "primary", "legacy"):
+        items = [spec for spec in all_specs if spec["family"] == family]
+        if not items:
+            continue
+        sections.append(
+            {
+                "family": family,
+                "title": FAMILY_META[family]["title"],
+                "subtitle": FAMILY_META[family]["subtitle"],
+                "models": items,
+            }
+        )
+    return sections
+
+
+def detect_backend(suffix: str) -> str:
+    if suffix == ".engine":
+        return "TensorRT"
+    if suffix == ".pt":
+        return "PyTorch"
+    return "ONNX"
+
+
+def detect_source(rel_path: str, suffix: str) -> str:
+    if rel_path.startswith("weights/jetson/"):
+        return "Jetson"
+    if suffix == ".pt" and Path(rel_path).parent.as_posix() == "weights":
+        return "Training PT"
+    return "Archive"
+
+
+def compatible_resolution(left: str, right: str) -> bool:
+    if left == right:
+        return True
+    return left == "?" and right == "?"
+
+
+def build_merged_badges(backend: str, resolution: str, source: str, size_code: str) -> List[str]:
+    badges = ["Merged", backend, "Volume-aware"]
+    if resolution != "?":
+        badges.insert(2, f"{resolution}px")
+    if source != "Jetson":
+        badges.append(source)
+    if size_code:
+        badges.append(size_code.upper())
+    if backend == "PyTorch" and not _TORCH_YOLO_AVAILABLE:
+        badges.append("Needs ultralytics")
+    return badges
+
+
+def classify_model(stem: str, rel_path: str, info: Dict[str, object]) -> Tuple[str, str, str, str]:
+    if stem.startswith("class6_") or stem.startswith("best_6class_"):
+        return "full", "6-Class Route Model", "Full route labeling with Volume support", "Full"
+    if stem.startswith("class_") or stem.startswith("best_class_"):
+        return "classifier", "5-Class Classifier", "Crimp / Jug / Pinch / Pocket / Sloper", "Classifier"
+    if stem.startswith("volume_") or stem.startswith("best_volume_"):
+        return "primary", "Hold + Volume Detector", "Primary detector for merged route mode", "Primary"
+    if stem.startswith("hold_") or stem.startswith("best_hold_"):
+        return "primary", "Hold Detector", "Hold-only fast detection", "Primary"
+
+    if rel_path.endswith(".pt") and Path(rel_path).parent.as_posix() == "weights":
+        return "legacy", path_title_from_rel(rel_path), "Root-level PyTorch training weight", "PT Weight"
+
+    if rel_path.startswith("weights/yolov8s_final/"):
+        model_type = info.get("model_type") if info else None
+        headline = model_type or path_title_from_rel(rel_path)
+        capability = info.get("use_case") if info else "Legacy ONNX archive model"
+        return "legacy", headline, capability, "Archive"
+
+    return "legacy", path_title_from_rel(rel_path), "Legacy ONNX archive model", "Archive"
+
+
+def build_model_description(
+    family: str,
+    backend: str,
+    resolution: str,
+    source: str,
+    info: Dict[str, object],
+    rel_path: str,
+) -> str:
+    if info:
+        parts = [info.get("description", "").strip(), info.get("use_case", "").strip()]
+        parts = [part for part in parts if part]
+        if parts:
+            return " ".join(parts)
+
+    if family == "full":
+        return "Single-pass route model with typed holds. Best default when you want route grouping and difficulty in one run."
+    if family == "classifier":
+        return "Typed hold classifier without explicit volume support. Good for route analysis when volume features are not critical."
+    if family == "primary" and "volume" in rel_path:
+        return "Detects generic Hold plus Volume. Pair this with a 5-class classifier in merged mode for the richest output."
+    if family == "primary":
+        return "Fastest detector-only mode. Great for smoke tests and overlays, but difficulty is less informative."
+    if backend == "PyTorch":
+        return "Root-level PyTorch training weight. Use this locally with ultralytics installed; prefer ONNX or TensorRT on Jetson Nano."
+    return f"{source} {backend} model discovered at {rel_path}."
+
+
+def detect_resolution(stem: str, info: Dict[str, object]) -> str:
+    match = re.search(r"_(\d{3,4})(?:$|[^0-9])", stem + "_")
+    if match:
+        return match.group(1)
+    inference_metrics = (info or {}).get("inference_metrics", {})
+    image_size = inference_metrics.get("image_size")
+    if image_size:
+        return str(image_size)
+    return "?"
+
+
+def detect_size_code(stem: str, info: Dict[str, object]) -> str:
+    match = re.search(r"_(n|s|m|l|x)(?:_|$)", stem)
+    if match:
+        return match.group(1)
+    model_type = ((info or {}).get("model_type") or "").lower()
+    for code in ("n", "s", "m", "l", "x"):
+        if model_type.endswith(code):
+            return code
+    return ""
+
+
+def read_model_info(path: Path) -> Dict[str, object]:
+    if path.parent.name != "weights":
+        info_path = path.parent / "info.json"
+        if info_path.exists():
+            try:
+                return json.loads(info_path.read_text())
+            except Exception:
+                return {}
+    return {}
+
+
+def model_sort_key(spec: Dict[str, object]) -> Tuple[object, ...]:
+    resolution_rank = {"416": 0, "320": 1, "?": 2}.get(spec["resolution"], 3)
+    backend_rank = {"TensorRT": 0, "ONNX": 1, "PyTorch": 2}.get(spec["backend"], 9)
+    source_rank = {"Jetson": 0, "Training PT": 1, "Mixed": 2}.get(spec["source"], 3)
+    size_rank = {"n": 0, "s": 1, "m": 2, "l": 3, "x": 4, "": 5}.get(spec["size_code"], 5)
+    return (
+        FAMILY_ORDER.get(spec["family"], 9),
+        resolution_rank,
+        backend_rank,
+        source_rank,
+        size_rank,
+        spec["sort_hint"],
+    )
+
+
+def slugify(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "_", text.lower()).strip("_")
+
+
+def path_title_from_rel(rel_path: str) -> str:
+    return Path(rel_path).parent.name.replace("_", " ").title()
+
+
+def analyze_upload(upload, form_data: Dict[str, object], model_registry: Dict[str, Dict[str, object]]) -> Dict[str, object]:
     model_key = form_data["model_key"]
-    if model_key not in MODEL_OPTIONS:
+    if model_key not in model_registry:
         raise ValueError("Selected model is not available on this machine.")
 
     filename = secure_filename(upload.filename) or "upload.jpg"
@@ -177,13 +556,13 @@ def analyze_upload(upload, form_data: Dict[str, object]) -> Dict[str, object]:
     run_id = uuid.uuid4().hex[:10]
     run_dir = RESULT_ROOT / run_id
     run_dir.mkdir(parents=True, exist_ok=True)
-
     upload_path = UPLOAD_ROOT / f"{run_id}_{filename}"
     upload_path.write_bytes(image_bytes)
 
-    model_info = MODEL_OPTIONS[model_key]
-    engine = load_engine(model_info["path"])
-    engine.conf = float(form_data["conf"])
+    model_info = model_registry[model_key]
+    engine = load_model_instance(model_key)
+    set_engine_conf(engine, float(form_data["conf"]))
+    sync_engine_class_names(engine)
 
     detections = engine.detect(image)
     recognizer = build_color_recognizer(bool(form_data["white_balance"]), float(form_data["color_conf"]))
@@ -199,7 +578,6 @@ def analyze_upload(upload, form_data: Dict[str, object]) -> Dict[str, object]:
     estimator = DifficultyEstimator()
     difficulty_scores = {}
     route_cards = []
-
     for route_id, route in routes.items():
         route_payload = route.to_dict()
         score, features = estimator.estimate_from_detections(
@@ -216,6 +594,7 @@ def analyze_upload(upload, form_data: Dict[str, object]) -> Dict[str, object]:
                 "color": route.color,
                 "num_holds": route.num_holds,
                 "score": round(score, 2),
+                "score_pct": max(6, min(100, int(round(score * 10)))),
                 "grade": grade,
                 "description": GradeMapper.get_grade_description(grade),
                 "color_badge": color_chip(route.color),
@@ -223,11 +602,10 @@ def analyze_upload(upload, form_data: Dict[str, object]) -> Dict[str, object]:
                 "type_counts": dict(type_counts),
             }
         )
-
     route_cards.sort(key=lambda item: item["score"], reverse=True)
 
     visualizer = RouteVisualizer(
-        line_thickness=max(2, min(image.shape[:2]) // 260),
+        line_thickness=max(2, min(image.shape[:2]) // 250),
         font_scale=max(0.45, min(image.shape[:2]) / 1500.0),
         font_thickness=max(1, min(image.shape[:2]) // 900),
     )
@@ -239,13 +617,12 @@ def analyze_upload(upload, form_data: Dict[str, object]) -> Dict[str, object]:
         difficulty_scores=difficulty_scores,
     )
     color_debug = draw_color_debug(image, colored_detections, float(form_data["color_conf"]))
+    detection_overlay = engine.draw(image, detections)
 
-    original_path = run_dir / "original.jpg"
-    routes_path = run_dir / "routes.jpg"
-    debug_path = run_dir / "color_debug.jpg"
-    cv2.imwrite(str(original_path), image)
-    cv2.imwrite(str(routes_path), annotated)
-    cv2.imwrite(str(debug_path), color_debug)
+    cv2.imwrite(str(run_dir / "original.jpg"), image)
+    cv2.imwrite(str(run_dir / "routes.jpg"), annotated)
+    cv2.imwrite(str(run_dir / "color_debug.jpg"), color_debug)
+    cv2.imwrite(str(run_dir / "detections.jpg"), detection_overlay)
 
     payload = {
         "run_id": run_id,
@@ -263,36 +640,68 @@ def analyze_upload(upload, form_data: Dict[str, object]) -> Dict[str, object]:
     return {
         "run_id": run_id,
         "file_name": filename,
-        "model_label": model_info["label"],
-        "model_path": model_info["path"],
-        "summary_cards": build_summary_cards(image, detections, route_cards),
+        "model": model_info,
+        "summary_cards": build_summary_cards(image, detections, route_cards, model_info),
         "route_cards": route_cards,
         "routes_image": image_to_data_uri(annotated),
         "debug_image": image_to_data_uri(color_debug),
+        "detection_image": image_to_data_uri(detection_overlay),
         "original_image": image_to_data_uri(image),
+        "class_counts": build_class_counts(detections),
         "color_counts": build_color_counts(colored_detections),
-        "note": build_analysis_note(model_info["path"], len(route_cards)),
+        "note": build_analysis_note(model_info, len(route_cards)),
     }
 
 
-def build_summary_cards(image: np.ndarray, detections: List[Dict], route_cards: List[Dict]) -> List[Dict[str, str]]:
+def build_summary_cards(
+    image: np.ndarray,
+    detections: List[Dict],
+    route_cards: List[Dict],
+    model_info: Dict[str, object],
+) -> List[Dict[str, str]]:
     scores = [route["score"] for route in route_cards]
-    grades = [route["grade"] for route in route_cards]
+    hardest = route_cards[0]["grade"] if route_cards else "N/A"
     return [
-        {"label": "Image Size", "value": f"{image.shape[1]} x {image.shape[0]}"},
+        {"label": "Canvas", "value": f"{image.shape[1]} x {image.shape[0]}"},
+        {"label": "Model Family", "value": model_info["family_label"]},
         {"label": "Detections", "value": str(len(detections))},
         {"label": "Routes", "value": str(len(route_cards))},
-        {"label": "Hardest Grade", "value": grades[0] if grades else "N/A"},
+        {"label": "Hardest Grade", "value": hardest},
         {"label": "Avg Difficulty", "value": f"{np.mean(scores):.2f}/10" if scores else "N/A"},
     ]
 
 
-def build_analysis_note(model_path: str, route_count: int) -> str:
-    if "hold_n" in model_path:
-        return "Hold-only models can still visualize colored routes, but difficulty is less informative because hold type labels are unavailable."
+def build_analysis_note(model_info: Dict[str, object], route_count: int) -> str:
+    family = model_info["family"]
+    if family == "merged":
+        return "Merged mode keeps Volume from the primary detector and relabels generic holds with the 5-class classifier for a richer route view."
+    if family == "full":
+        return "This full route model is the cleanest single-pass path for route grouping and difficulty estimation."
+    if family == "classifier":
+        return "Classifier-only models do not include a dedicated volume detector, so routes may undercount large structural features."
+    if family == "primary" and "volume" in model_info.get("rel_path", ""):
+        return "Hold+Volume primary models are useful for route structure, but hold difficulty labels stay coarse unless you use merged mode."
+    if family == "primary":
+        return "Hold-only models are great for pure detection, but difficulty is less informative because hold type labels are unavailable."
     if route_count == 0:
-        return "No routes passed the current grouping thresholds. Try lowering color confidence or reducing the minimum holds per route."
-    return "This view is isolated under jetson_webui/ and does not modify the original Streamlit or notebook workflow."
+        return "No routes passed the current grouping thresholds. Try lowering color confidence or reducing minimum holds per route."
+    return "Archive models are supported here too, but they are less tightly aligned with the newer Jetson route pipeline."
+
+
+def build_class_counts(detections: List[Dict]) -> List[Dict[str, object]]:
+    counts = Counter(det.get("class_name", "Unknown") for det in detections)
+    total = max(1, sum(counts.values()))
+    rows = []
+    for class_name, count in counts.most_common():
+        rows.append(
+            {
+                "name": class_name,
+                "count": count,
+                "pct": round(100.0 * count / total, 1),
+                "swatch": color_chip(class_name.lower()),
+            }
+        )
+    return rows
 
 
 def build_color_counts(colored_detections) -> List[Dict[str, object]]:
@@ -345,9 +754,292 @@ def build_color_recognizer(white_balance: bool, color_conf: float) -> ColorRecog
     return recognizer
 
 
-@lru_cache(maxsize=6)
-def load_engine(model_rel_path: str):
-    return make_engine(str(REPO_ROOT / model_rel_path), conf=0.20)
+def generate_realtime_stream(config: Dict[str, object], model_registry: Dict[str, Dict[str, object]]):
+    model_key = config["model_key"]
+    width = int(config["width"])
+    height = int(config["height"])
+
+    if model_key not in model_registry:
+        yield mjpeg_frame(draw_status_frame("Selected realtime model is not available.", width, height, is_error=True))
+        return
+
+    model_info = model_registry[model_key]
+    if not model_info.get("is_loadable", True):
+        yield mjpeg_frame(
+            draw_status_frame(
+                "This .pt model needs ultralytics. Use ONNX/engine on Jetson, or install ultralytics locally.",
+                width,
+                height,
+                is_error=True,
+            )
+        )
+        return
+
+    try:
+        engine = load_model_instance(model_key)
+        set_engine_conf(engine, float(config["conf"]))
+        sync_engine_class_names(engine)
+    except Exception as exc:
+        yield mjpeg_frame(draw_status_frame(f"Model load failed: {exc}", width, height, is_error=True))
+        return
+
+    cap, camera_label = open_camera(config)
+    if not cap or not cap.isOpened():
+        yield mjpeg_frame(draw_status_frame(f"Could not open camera: {camera_label}", width, height, is_error=True))
+        return
+
+    fps_history = deque(maxlen=20)
+    min_frame_interval = 1.0 / max(1.0, float(config["max_fps"]))
+
+    try:
+        while True:
+            started_at = time.time()
+            ok, frame = cap.read()
+            if not ok or frame is None:
+                yield mjpeg_frame(draw_status_frame(f"Camera read failed: {camera_label}", width, height, is_error=True))
+                break
+
+            try:
+                detections = engine.detect(frame)
+                elapsed = time.time() - started_at
+                fps_history.append(1.0 / max(elapsed, 1e-3))
+                avg_fps = float(np.mean(fps_history)) if fps_history else 0.0
+                output = engine.draw(frame, detections, fps=avg_fps)
+                output = draw_realtime_hud(output, model_info, detections, camera_label, avg_fps)
+            except Exception as exc:
+                output = draw_status_frame(f"Realtime inference failed: {exc}", width, height, is_error=True)
+
+            yield mjpeg_frame(output)
+
+            elapsed = time.time() - started_at
+            if elapsed < min_frame_interval:
+                time.sleep(min_frame_interval - elapsed)
+    finally:
+        cap.release()
+
+
+def open_camera(config: Dict[str, object]):
+    mode = str(config["camera_mode"])
+    camera_id = int(config["camera_id"])
+    width = int(config["width"])
+    height = int(config["height"])
+
+    if mode == "csi":
+        label = f"Jetson CSI sensor {camera_id} ({width}x{height})"
+        return cv2.VideoCapture(jetson_csi_pipeline(camera_id, width, height), cv2.CAP_GSTREAMER), label
+
+    label = f"Camera index {camera_id} ({width}x{height})"
+    cap = cv2.VideoCapture(camera_id)
+    configure_capture(cap, width, height)
+
+    if mode == "auto" and (not cap.isOpened()) and is_jetson_runtime():
+        cap.release()
+        label = f"Jetson CSI fallback sensor {camera_id} ({width}x{height})"
+        cap = cv2.VideoCapture(jetson_csi_pipeline(camera_id, width, height), cv2.CAP_GSTREAMER)
+
+    return cap, label
+
+
+def configure_capture(cap, width: int, height: int):
+    if not cap:
+        return
+    cap.set(cv2.CAP_PROP_FRAME_WIDTH, width)
+    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
+    cap.set(cv2.CAP_PROP_FPS, 30)
+
+
+def is_jetson_runtime() -> bool:
+    return Path("/etc/nv_tegra_release").exists()
+
+
+def jetson_csi_pipeline(sensor_id: int, width: int, height: int) -> str:
+    return (
+        f"nvarguscamerasrc sensor-id={sensor_id} ! "
+        f"video/x-raw(memory:NVMM), width={width}, height={height}, framerate=30/1 ! "
+        "nvvidconv flip-method=0 ! "
+        f"video/x-raw, width={width}, height={height}, format=BGRx ! "
+        "videoconvert ! video/x-raw, format=BGR ! appsink drop=1 sync=false"
+    )
+
+
+def mjpeg_frame(image_bgr: np.ndarray) -> bytes:
+    ok, encoded = cv2.imencode(".jpg", image_bgr, [cv2.IMWRITE_JPEG_QUALITY, 82])
+    if not ok:
+        encoded = np.frombuffer(b"", dtype=np.uint8)
+    return b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + encoded.tobytes() + b"\r\n"
+
+
+def draw_status_frame(message: str, width: int, height: int, is_error: bool = False) -> np.ndarray:
+    canvas = np.zeros((max(240, height), max(320, width), 3), dtype=np.uint8)
+    canvas[:] = (31, 37, 41) if is_error else (24, 48, 54)
+    title = "Realtime stream error" if is_error else "Realtime stream"
+    color = (82, 168, 255) if not is_error else (96, 96, 255)
+    cv2.putText(canvas, title, (28, 48), cv2.FONT_HERSHEY_SIMPLEX, 0.9, color, 2, cv2.LINE_AA)
+    for idx, line in enumerate(wrap_text(message, 56)[:6]):
+        cv2.putText(canvas, line, (28, 92 + idx * 28), cv2.FONT_HERSHEY_SIMPLEX, 0.62, (245, 247, 250), 1, cv2.LINE_AA)
+    return canvas
+
+
+def wrap_text(text: str, width: int) -> List[str]:
+    words = str(text).split()
+    lines = []
+    current = ""
+    for word in words:
+        candidate = f"{current} {word}".strip()
+        if len(candidate) <= width:
+            current = candidate
+        else:
+            if current:
+                lines.append(current)
+            current = word
+    if current:
+        lines.append(current)
+    return lines or [""]
+
+
+def draw_realtime_hud(
+    frame: np.ndarray,
+    model_info: Dict[str, object],
+    detections: List[Dict[str, object]],
+    camera_label: str,
+    fps: float,
+) -> np.ndarray:
+    output = frame.copy()
+    h, w = output.shape[:2]
+    bar_h = 74
+    y0 = max(0, h - bar_h)
+    overlay = output.copy()
+    cv2.rectangle(overlay, (0, y0), (w, h), (12, 24, 28), -1)
+    cv2.addWeighted(overlay, 0.78, output, 0.22, 0, output)
+
+    class_counts = Counter(det.get("class_name", "Unknown") for det in detections)
+    top_classes = ", ".join(f"{name}:{count}" for name, count in class_counts.most_common(4)) or "none"
+    title = f"{model_info['headline']} | {model_info['backend']} | {len(detections)} detections | {fps:.1f} FPS"
+    subtitle = f"{camera_label} | {top_classes}"
+    cv2.putText(output, title[:110], (16, y0 + 28), cv2.FONT_HERSHEY_SIMPLEX, 0.62, (255, 255, 255), 2, cv2.LINE_AA)
+    cv2.putText(output, subtitle[:125], (16, y0 + 56), cv2.FONT_HERSHEY_SIMPLEX, 0.48, (191, 224, 221), 1, cv2.LINE_AA)
+    return output
+
+
+class TorchYoloEngine:
+    """Ultralytics-backed adapter with the same interface as LiteInference."""
+
+    draw = jetson_lite.LiteInference.draw
+    run = jetson_lite.LiteInference.run
+
+    def __init__(self, model_path: Path, conf: float = 0.25, imgsz: int = 416, class_names: Optional[List[str]] = None):
+        if not _TORCH_YOLO_AVAILABLE:
+            raise ImportError(
+                "Selected PyTorch .pt model requires ultralytics. "
+                "For local testing install it with: python3 -m pip install ultralytics. "
+                "On Jetson Nano / JetPack 4, prefer weights/jetson/*.onnx or *.engine instead."
+            )
+
+        try:
+            from ultralytics import YOLO
+        except Exception as exc:
+            raise ImportError(
+                "Selected PyTorch .pt model requires a working ultralytics installation. "
+                "For local testing install or repair it with: python3 -m pip install -U ultralytics. "
+                "On Jetson Nano / JetPack 4, choose weights/jetson/*.onnx or *.engine instead."
+            ) from exc
+
+        self.model_path = Path(model_path)
+        self.model = YOLO(str(model_path))
+        self.conf = conf
+        self.imgsz = imgsz
+        self.class_names = class_names or normalize_yolo_names(getattr(self.model, "names", None))
+
+    def detect(self, frame: np.ndarray) -> List[Dict[str, object]]:
+        results = self.model.predict(frame, conf=self.conf, imgsz=self.imgsz, verbose=False)
+        if not results:
+            return []
+
+        boxes = getattr(results[0], "boxes", None)
+        if boxes is None:
+            return []
+
+        detections = []
+        for box in boxes:
+            xyxy = box.xyxy[0].detach().cpu().numpy()
+            cls_id = int(box.cls[0].detach().cpu().item())
+            confidence = float(box.conf[0].detach().cpu().item())
+            x1, y1, x2, y2 = [int(round(v)) for v in xyxy]
+            class_name = self.class_names[cls_id] if cls_id < len(self.class_names) else f"Class_{cls_id}"
+            detections.append(
+                {
+                    "bbox": [x1, y1, x2, y2],
+                    "confidence": confidence,
+                    "class_id": cls_id,
+                    "class_name": class_name,
+                }
+            )
+        return detections
+
+
+def normalize_yolo_names(raw_names) -> List[str]:
+    if isinstance(raw_names, dict):
+        return [str(raw_names[idx]) for idx in sorted(raw_names)]
+    if raw_names:
+        return [str(name) for name in raw_names]
+    return []
+
+
+def expected_class_names_for_path(rel_path: str) -> Optional[List[str]]:
+    stem = Path(rel_path).stem.lower()
+    presets = jetson_lite.CLASS_NAME_PRESETS
+    if stem.startswith("class6_") or stem.startswith("best_6class_"):
+        return list(presets[6])
+    if stem.startswith("class_") or stem.startswith("best_class_"):
+        return list(presets[5])
+    if stem.startswith("volume_") or stem.startswith("best_volume_"):
+        return list(presets[2])
+    if stem.startswith("hold_") or stem.startswith("best_hold_"):
+        return list(presets[1])
+    return None
+
+
+def infer_imgsz_for_path(rel_path: str) -> int:
+    path = REPO_ROOT / rel_path
+    resolution = detect_resolution(path.stem.lower(), read_model_info(path))
+    return int(resolution) if resolution.isdigit() else 416
+
+
+def make_webui_engine(rel_path: str, conf: float):
+    path = REPO_ROOT / rel_path
+    if path.suffix.lower() == ".pt":
+        return TorchYoloEngine(
+            path,
+            conf=conf,
+            imgsz=infer_imgsz_for_path(rel_path),
+            class_names=expected_class_names_for_path(rel_path),
+        )
+    return make_engine(str(path), conf=conf)
+
+
+@lru_cache(maxsize=32)
+def load_model_instance(model_key: str):
+    model_registry, _ = get_model_catalog()
+    spec = model_registry[model_key]
+    if spec["kind"] == "single":
+        return make_webui_engine(spec["rel_path"], conf=0.20)
+
+    primary = make_webui_engine(spec["primary_path"], conf=0.20)
+    secondary = make_webui_engine(spec["secondary_path"], conf=0.20)
+    return MergedEngine(primary, secondary, iou_threshold=0.30, keep_classes=("Volume",), relabel_class="Hold", unknown_label="Unknown")
+
+
+def set_engine_conf(engine, conf: float):
+    engine.conf = conf
+    if hasattr(engine, "primary"):
+        engine.primary.conf = conf
+    if hasattr(engine, "secondary"):
+        engine.secondary.conf = conf
+
+
+def sync_engine_class_names(engine):
+    if hasattr(engine, "class_names"):
+        jetson_lite.CLASS_NAMES = list(engine.class_names)
 
 
 def image_to_data_uri(image_bgr: np.ndarray) -> str:
