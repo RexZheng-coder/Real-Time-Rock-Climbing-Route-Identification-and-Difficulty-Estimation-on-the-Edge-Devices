@@ -13,6 +13,11 @@
 #     -v $(pwd):/workspace/rcri -w /workspace/rcri \
 #     rcri:jetson python3 scripts/jetson_inference_lite.py \
 #     --source 0 --model weights/jetson/hold_n_320.onnx
+#
+# Run browser WebUI:
+#   docker run --rm -it --runtime nvidia -p 5001:5001 --device /dev/video0 \
+#     -v $(pwd):/workspace/rcri -w /workspace/rcri \
+#     rcri:jetson python3 jetson_webui/app.py
 
 FROM nvcr.io/nvidia/l4t-ml:r32.7.1-py3
 
@@ -46,7 +51,9 @@ RUN python3 -m pip install --no-cache-dir \
     pyyaml \
     pillow \
     "onnxruntime==1.10.0" \
-    "streamlit==1.10.0"
+    "streamlit==1.10.0" \
+    "Flask==2.0.3" \
+    "Werkzeug==2.0.3"
 
 # Copy project files
 COPY app.py /workspace/
@@ -56,6 +63,7 @@ COPY config/ /workspace/config/
 COPY utils/ /workspace/utils/
 COPY weights/ /workspace/weights/
 COPY notebooks/ /workspace/notebooks/
+COPY jetson_webui/ /workspace/jetson_webui/
 
 # Create outputs directory and a generic ONNX alias used by Jetson helper scripts.
 RUN mkdir -p /workspace/outputs && \
@@ -66,6 +74,7 @@ RUN mkdir -p /workspace/outputs && \
 
 # Expose ports
 EXPOSE 8888
+EXPOSE 5001
 
 # Default to a Jupyter environment, since the full Streamlit UI depends on
 # ultralytics and Python >= 3.8, which this Jetson base image does not provide.
