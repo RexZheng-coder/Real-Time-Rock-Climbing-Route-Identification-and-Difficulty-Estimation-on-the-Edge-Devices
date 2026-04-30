@@ -8,8 +8,7 @@
       <p class="eyebrow">Jetson Browser Console</p>
       <h1>RCRI Route Studio</h1>
       <p class="hero-copy">
-        A polished browser dashboard for the Jetson-safe inference stack. Upload a wall image, switch between Jetson exports
-        and root-level PyTorch training weights, test merged volume-aware pipelines, and inspect route difficulty without touching the original app flow.
+        Image analysis and realtime camera inference for the Jetson-safe RCRI stack.
       </p>
       <div class="hero-badges">
         <span>{{ runtime_summary.total }} models live</span>
@@ -17,20 +16,6 @@
         <span>{{ runtime_summary.onnx }} ONNX</span>
         <span>{{ runtime_summary.trt }} TensorRT</span>
         <span>{{ runtime_summary.pt }} PT</span>
-      </div>
-    </div>
-    <div class="hero-mast">
-      <div class="hero-stat">
-        <span>Surface</span>
-        <strong>Browser-first</strong>
-      </div>
-      <div class="hero-stat">
-        <span>Pipeline</span>
-        <strong>Jetson Lite + Color + Routes</strong>
-      </div>
-      <div class="hero-stat">
-        <span>Workspace</span>
-        <strong><code>jetson_webui/</code></strong>
       </div>
     </div>
   </header>
@@ -47,7 +32,6 @@
         <div class="panel-head panel-head-tight">
           <div>
             <h2>Analyze Image</h2>
-            <p>Uploads and outputs stay isolated inside <code>jetson_webui/runtime/</code>.</p>
           </div>
         </div>
 
@@ -61,7 +45,7 @@
             <input type="file" name="image" accept=".jpg,.jpeg,.png,.bmp,.webp" required>
           </label>
 
-          <label class="field">
+          <label class="field field-wide">
             <span>Model Stack</span>
             <select name="model_key">
               {% for key, option in model_registry.items() %}
@@ -70,13 +54,6 @@
                 </option>
               {% endfor %}
             </select>
-            <small>
-              {% if form_data.model_key in model_registry %}
-                {{ model_registry[form_data.model_key].description }}
-              {% elif default_model_key in model_registry %}
-                {{ model_registry[default_model_key].description }}
-              {% endif %}
-            </small>
           </label>
 
           <label class="field">
@@ -111,7 +88,6 @@
           <label class="field field-toggle">
             <span>White Balance</span>
             <input type="checkbox" name="white_balance" {% if form_data.white_balance %}checked{% endif %}>
-            <small>Neutralize warm gym lighting before color recognition.</small>
           </label>
 
           <button class="button-primary" type="submit">Run Route Studio</button>
@@ -122,7 +98,6 @@
         <div class="panel-head panel-head-tight">
           <div>
             <h2>Model Catalog</h2>
-            <p>Scans <code>weights/*.pt</code> plus deployable <code>weights/jetson/*</code> exports. Older archive folders are ignored.</p>
           </div>
         </div>
 
@@ -142,7 +117,6 @@
                       <span class="model-family">{{ item.family_label }}</span>
                     </div>
                     <p class="model-capability">{{ item.capability }}</p>
-                    <p class="model-description">{{ item.description }}</p>
                     <div class="badge-row">
                       {% for badge in item.badges %}
                         <span class="badge">{{ badge }}</span>
@@ -353,12 +327,11 @@
         <div class="panel-head panel-head-tight">
           <div>
             <h2>Realtime Camera</h2>
-            <p>Runs the same lightweight WebUI engine in an MJPEG browser stream.</p>
           </div>
         </div>
 
         <form class="form-grid" id="realtime-form">
-          <label class="field">
+          <label class="field field-wide">
             <span>Realtime Model</span>
             <select name="model_key">
               {% for key, option in model_registry.items() %}
@@ -367,17 +340,15 @@
                 </option>
               {% endfor %}
             </select>
-            <small>Jetson Nano should prefer ONNX or TensorRT. Mac can use PT if ultralytics is installed.</small>
           </label>
 
-          <label class="field">
+          <label class="field field-wide">
             <span>Camera Mode</span>
             <select name="camera_mode">
               <option value="auto" {% if realtime_form.camera_mode == "auto" %}selected{% endif %}>Auto / Mac / USB</option>
               <option value="usb" {% if realtime_form.camera_mode == "usb" %}selected{% endif %}>USB / V4L2 Index</option>
               <option value="csi" {% if realtime_form.camera_mode == "csi" %}selected{% endif %}>Jetson CSI Camera</option>
             </select>
-            <small>Use Auto for Mac built-in cameras and most USB webcams. Use CSI for Jetson ribbon cameras.</small>
           </label>
 
           <label class="field">
@@ -401,13 +372,18 @@
           </label>
 
           <label class="field">
-            <span>Max Browser FPS</span>
+            <span>Max FPS</span>
             <input type="number" min="1" max="30" step="1" name="max_fps" value="{{ realtime_form.max_fps }}">
           </label>
 
           <div class="realtime-actions">
             <button class="button-primary" type="button" id="start-stream">Start Stream</button>
             <button class="button-secondary" type="button" id="stop-stream">Stop</button>
+          </div>
+
+          <div class="compact-help">
+            <span>USB: expose <code>/dev/video0</code>, use ID <code>0</code>.</span>
+            <span>CSI: use <code>Jetson CSI Camera</code>.</span>
           </div>
         </form>
       </aside>
@@ -416,11 +392,7 @@
         <div class="panel-head">
           <div>
             <h2>Live Inference View</h2>
-            <p id="stream-status">Choose a model and camera, then start the stream.</p>
-          </div>
-          <div class="badge-row">
-            <span class="badge badge-strong">MJPEG</span>
-            <span class="badge badge-strong">Mac + Jetson</span>
+            <p id="stream-status">Ready.</p>
           </div>
         </div>
 
@@ -428,24 +400,9 @@
           <div class="live-placeholder" id="live-placeholder">
             <span>Camera stream is paused</span>
             <strong>Press Start Stream</strong>
-            <small>Mac: Auto / camera 0. Jetson USB: USB / camera 0. Jetson CSI: CSI / sensor 0.</small>
+            <small>Use camera ID 0 unless another device is explicitly exposed.</small>
           </div>
           <img id="live-stream" data-feed-url="{{ url_for('video_feed') }}" alt="Realtime inference stream">
-        </div>
-
-        <div class="realtime-notes">
-          <article>
-            <h3>Mac</h3>
-            <p>Use <code>Auto / Mac / USB</code> with camera ID <code>0</code>. If you have multiple cameras, try <code>1</code> or <code>2</code>.</p>
-          </article>
-          <article>
-            <h3>Jetson Nano USB</h3>
-            <p>Run Docker with camera devices exposed, then use <code>USB / V4L2 Index</code>. For example add <code>--device /dev/video0</code>.</p>
-          </article>
-          <article>
-            <h3>Jetson Nano CSI</h3>
-            <p>Use <code>Jetson CSI Camera</code>; the server opens an <code>nvarguscamerasrc</code> GStreamer pipeline.</p>
-          </article>
         </div>
       </main>
     </div>
@@ -474,9 +431,9 @@
         status.textContent = "Stopping stream and releasing camera...";
         try {
           await fetch("{{ url_for('stop_realtime') }}", { method: "POST", keepalive: true });
-          status.textContent = "Stream stopped. Camera released.";
+          status.textContent = "Stopped.";
         } catch (error) {
-          status.textContent = "Stream stopped in browser. If the camera stays busy, wait a few seconds and retry.";
+          status.textContent = "Stopped in browser. Retry after a few seconds if busy.";
         }
       };
 
@@ -498,7 +455,7 @@
         streamRunning = true;
         stream.classList.add("is-live");
         placeholder.classList.add("is-hidden");
-        status.textContent = "Live stream running. Stop it before changing model/camera settings.";
+        status.textContent = "Live.";
       });
 
       stop.addEventListener("click", stopStream);
