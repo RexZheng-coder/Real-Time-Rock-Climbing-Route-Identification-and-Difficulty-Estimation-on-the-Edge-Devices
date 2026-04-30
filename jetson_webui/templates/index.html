@@ -1,0 +1,241 @@
+{% extends "base.html" %}
+
+{% block title %}RCRI Jetson Browser UI{% endblock %}
+
+{% block content %}
+  <header class="hero">
+    <div>
+      <p class="eyebrow">Jetson Nano Browser Interface</p>
+      <h1>RCRI Visual Analyzer</h1>
+      <p class="hero-copy">
+        An isolated Flask front end for Jetson-safe inference. Upload a wall image, run lightweight ONNX or TensorRT inference,
+        inspect color-grouped routes, and review difficulty estimates without touching the original Streamlit workflow.
+      </p>
+    </div>
+    <div class="hero-panel">
+      <div class="hero-stat">
+        <span>Runtime</span>
+        <strong>Flask + Jetson Lite</strong>
+      </div>
+      <div class="hero-stat">
+        <span>Port</span>
+        <strong>5001</strong>
+      </div>
+      <div class="hero-stat">
+        <span>Workspace</span>
+        <strong><code>jetson_webui/</code></strong>
+      </div>
+    </div>
+  </header>
+
+  <main class="grid">
+    <section class="panel panel-form">
+      <div class="panel-head">
+        <h2>Analyze Image</h2>
+        <p>Everything here stays inside <code>jetson_webui/</code>, including uploads and outputs.</p>
+      </div>
+
+      {% if error %}
+        <div class="alert alert-error">{{ error }}</div>
+      {% endif %}
+
+      <form method="post" enctype="multipart/form-data" class="form-grid">
+        <label class="field field-file">
+          <span>Wall Image</span>
+          <input type="file" name="image" accept=".jpg,.jpeg,.png,.bmp,.webp" required>
+        </label>
+
+        <label class="field">
+          <span>Model</span>
+          <select name="model_key">
+            {% for key, option in model_options.items() %}
+              <option value="{{ key }}" {% if form_data.model_key == key %}selected{% endif %}>
+                {{ option.label }}
+              </option>
+            {% endfor %}
+          </select>
+          <small>
+            {% if form_data.model_key in model_options %}
+              {{ model_options[form_data.model_key].description }}
+            {% else %}
+              {{ model_options[default_model_key].description }}
+            {% endif %}
+          </small>
+        </label>
+
+        <label class="field">
+          <span>Detection Confidence</span>
+          <input type="number" step="0.01" min="0.01" max="0.90" name="conf" value="{{ form_data.conf }}">
+        </label>
+
+        <label class="field">
+          <span>Color Confidence</span>
+          <input type="number" step="0.01" min="0.01" max="0.99" name="color_conf" value="{{ form_data.color_conf }}">
+        </label>
+
+        <label class="field">
+          <span>Min Holds / Route</span>
+          <input type="number" step="1" min="1" max="20" name="min_holds" value="{{ form_data.min_holds }}">
+        </label>
+
+        <label class="field">
+          <span>Max Route Gap (%)</span>
+          <input type="number" step="1" min="5" max="80" name="max_gap_pct" value="{{ form_data.max_gap_pct }}">
+        </label>
+
+        <label class="field">
+          <span>Wall Angle</span>
+          <select name="wall_angle">
+            {% for angle in wall_angles %}
+              <option value="{{ angle }}" {% if form_data.wall_angle == angle %}selected{% endif %}>{{ angle }}</option>
+            {% endfor %}
+          </select>
+        </label>
+
+        <label class="field field-toggle">
+          <span>White Balance</span>
+          <input type="checkbox" name="white_balance" {% if form_data.white_balance %}checked{% endif %}>
+          <small>Neutralize warm gym lighting before color recognition.</small>
+        </label>
+
+        <button class="button-primary" type="submit">Run Analysis</button>
+      </form>
+    </section>
+
+    {% if analysis %}
+      <section class="panel panel-summary">
+        <div class="panel-head">
+          <h2>Run Summary</h2>
+          <p>{{ analysis.file_name }} using <code>{{ analysis.model_path }}</code></p>
+        </div>
+        <div class="summary-grid">
+          {% for card in analysis.summary_cards %}
+            <div class="summary-card">
+              <span>{{ card.label }}</span>
+              <strong>{{ card.value }}</strong>
+            </div>
+          {% endfor %}
+        </div>
+        <p class="panel-note">{{ analysis.note }}</p>
+      </section>
+
+      <section class="panel panel-images">
+        <div class="panel-head">
+          <h2>Visual Output</h2>
+          <p>Original image, route overlay, and color-debug view.</p>
+        </div>
+        <div class="image-grid">
+          <article class="image-card">
+            <h3>Original</h3>
+            <img src="{{ analysis.original_image }}" alt="Original upload">
+          </article>
+          <article class="image-card">
+            <h3>Route Overlay</h3>
+            <img src="{{ analysis.routes_image }}" alt="Route overlay">
+          </article>
+          <article class="image-card">
+            <h3>Color Debug</h3>
+            <img src="{{ analysis.debug_image }}" alt="Color debug overlay">
+          </article>
+        </div>
+      </section>
+
+      <section class="panel panel-colors">
+        <div class="panel-head">
+          <h2>Detected Color Mix</h2>
+          <p>Distribution after color recognition.</p>
+        </div>
+        {% if analysis.color_counts %}
+          <div class="color-list">
+            {% for row in analysis.color_counts %}
+              <div class="color-row">
+                <div class="color-meta">
+                  <span class="swatch" style="background: {{ row.swatch }}"></span>
+                  <strong>{{ row.name }}</strong>
+                </div>
+                <div class="color-bar">
+                  <div class="color-bar-fill" style="width: {{ row.pct }}%"></div>
+                </div>
+                <span class="color-count">{{ row.count }} / {{ row.pct }}%</span>
+              </div>
+            {% endfor %}
+          </div>
+        {% else %}
+          <p class="empty-state">No colors were recognized for this run.</p>
+        {% endif %}
+      </section>
+
+      <section class="panel panel-routes">
+        <div class="panel-head">
+          <h2>Route Breakdown</h2>
+          <p>Sorted from hardest to easiest by estimated difficulty.</p>
+        </div>
+        {% if analysis.route_cards %}
+          <div class="route-grid">
+            {% for route in analysis.route_cards %}
+              <article class="route-card">
+                <div class="route-card-head">
+                  <div>
+                    <span class="route-id">{{ route.route_id }}</span>
+                    <h3>{{ route.grade }} <small>{{ route.description }}</small></h3>
+                  </div>
+                  <div class="route-chip" style="background: {{ route.color_badge }}">{{ route.color }}</div>
+                </div>
+
+                <div class="route-score-row">
+                  <span>{{ route.num_holds }} holds</span>
+                  <strong>{{ route.score }}/10</strong>
+                </div>
+                <div class="score-bar">
+                  <div class="score-bar-fill" style="width: {{ route.score * 10 }}%"></div>
+                </div>
+
+                <div class="type-badges">
+                  {% for class_name, count in route.type_counts.items() %}
+                    <span class="type-badge">{{ class_name }} x{{ count }}</span>
+                  {% endfor %}
+                </div>
+
+                <div class="feature-list">
+                  {% for row in route.feature_rows %}
+                    <div class="feature-row">
+                      <div class="feature-meta">
+                        <span>{{ row.label }}</span>
+                        <strong>{{ row.value }}</strong>
+                      </div>
+                      <div class="feature-bar">
+                        <div class="feature-bar-fill" style="width: {{ row.width_pct }}%"></div>
+                      </div>
+                    </div>
+                  {% endfor %}
+                </div>
+              </article>
+            {% endfor %}
+          </div>
+        {% else %}
+          <p class="empty-state">No routes survived the current thresholds. Try lowering color confidence or minimum holds.</p>
+        {% endif %}
+      </section>
+    {% else %}
+      <section class="panel panel-empty">
+        <div class="panel-head">
+          <h2>What This UI Gives You</h2>
+        </div>
+        <div class="empty-grid">
+          <div>
+            <h3>Clean separation</h3>
+            <p>This lives entirely in <code>jetson_webui/</code> so the original Streamlit and notebook flow remains untouched.</p>
+          </div>
+          <div>
+            <h3>Jetson-safe pipeline</h3>
+            <p>Runs the lightweight ONNX / TensorRT inference path already working on Nano instead of the older ultralytics app stack.</p>
+          </div>
+          <div>
+            <h3>Browser-first presentation</h3>
+            <p>Image upload, route overlay, color-debug view, and difficulty cards are all shown in a single browser page.</p>
+          </div>
+        </div>
+      </section>
+    {% endif %}
+  </main>
+{% endblock %}
