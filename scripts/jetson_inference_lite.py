@@ -111,12 +111,17 @@ def nms(boxes, scores, iou_threshold=0.45):
     return keep
 
 
-def postprocess_yolov8(output, orig_shape, scale, pad, conf_threshold=0.25, iou_threshold=0.45):
+def postprocess_yolov8(output, orig_shape, scale, pad, conf_threshold=0.25, iou_threshold=0.45, class_names=None):
     """
     YOLOv8 ONNX postprocess.
     output: numpy array [1, 4+nc, N]  (e.g. [1, 9, 3549] for 5 classes)
     Returns list of detections with bbox in original image coords.
+
+    `class_names` is the per-engine list. Pass it explicitly when running
+    multiple engines side by side; falls back to the module-level CLASS_NAMES
+    for backward compat.
     """
+    names = class_names if class_names is not None else CLASS_NAMES
     pred = output[0]  # [4+nc, N]
     pred = pred.T     # [N, 4+nc]
 
@@ -160,7 +165,7 @@ def postprocess_yolov8(output, orig_shape, scale, pad, conf_threshold=0.25, iou_
     detections = []
     for box, cls_id, conf in zip(boxes, class_ids, confidences):
         x1, y1, x2, y2 = box.astype(int)
-        name = CLASS_NAMES[cls_id] if cls_id < len(CLASS_NAMES) else f'Class_{cls_id}'
+        name = names[cls_id] if cls_id < len(names) else f'Class_{cls_id}'
         detections.append({
             'bbox': [int(x1), int(y1), int(x2), int(y2)],
             'confidence': float(conf),
@@ -249,7 +254,8 @@ class TRTInference:
         self.stream.synchronize()
 
         output = self.host_out.reshape(self.output_shape)
-        return postprocess_yolov8(output, frame.shape[:2], scale, pad, self.conf)
+        return postprocess_yolov8(output, frame.shape[:2], scale, pad, self.conf,
+                                  class_names=self.class_names)
 
     # Re-use draw + run from LiteInference (assigned after class definition below)
 
@@ -259,6 +265,80 @@ def make_engine(model_path, conf):
     if str(model_path).endswith('.engine'):
         return TRTInference(model_path, conf=conf)
     return LiteInference(model_path, conf=conf)
+
+
+def _iou_xyxy(a, b):
+    """IoU between two [x1,y1,x2,y2] boxes."""
+    xa = max(a[0], b[0]); ya = max(a[1], b[1])
+    xb = min(a[2], b[2]); yb = min(a[3], b[3])
+    inter = max(0, xb - xa) * max(0, yb - ya)
+    ua = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter
+    return inter / ua if ua > 0 else 0
+
+
+class MergedEngine:
+    """Combine a primary detector with a secondary classifier-detector.
+
+    Use case (the climbing pipeline): the primary is a Hold+Volume detector
+    that finds boxes reliably; the secondary is a 5-class detector
+    (Crimp/Jug/Pinch/Pocket/Sloper) that gives finer labels but suffers from
+    class imbalance. We keep boxes from primary, relabel "Hold" using the
+    best-IoU match from secondary, and tag any unmatched primary box as
+    `unknown_label`. Volume (or any class in `keep_classes`) from primary is
+    passed through untouched.
+
+    Two forward passes per frame; on Nano FP16 the n-sized models add up to
+    ~30 ms of GPU time.
+    """
+
+    def __init__(self, primary, secondary, iou_threshold=0.3,
+                 keep_classes=('Volume',), relabel_class='Hold',
+                 unknown_label='Unknown'):
+        self.primary = primary
+        self.secondary = secondary
+        self.iou_threshold = iou_threshold
+        self.keep_classes = set(keep_classes)
+        self.relabel_class = relabel_class
+        self.unknown_label = unknown_label
+        # Flatten the union of class names so the visualiser can colour them.
+        self.class_names = list(dict.fromkeys(
+            [c for c in primary.class_names if c not in (relabel_class,)]
+            + list(secondary.class_names)
+            + [unknown_label]
+        ))
+        self.imgsz = max(getattr(primary, 'imgsz', 416), getattr(secondary, 'imgsz', 416))
+        self.conf = primary.conf
+
+    def detect(self, frame):
+        prim = self.primary.detect(frame)
+        sec = self.secondary.detect(frame)
+        out = []
+        for d in prim:
+            if d['class_name'] in self.keep_classes:
+                out.append(d)
+                continue
+            if d['class_name'] != self.relabel_class:
+                # primary returned something we don't know how to relabel;
+                # keep as-is.
+                out.append(d)
+                continue
+            best_iou, best = 0.0, None
+            for s in sec:
+                i = _iou_xyxy(d['bbox'], s['bbox'])
+                if i > best_iou:
+                    best_iou, best = i, s
+            if best is not None and best_iou >= self.iou_threshold:
+                out.append({**d, 'class_name': best['class_name'],
+                            'class_id': best['class_id']})
+            else:
+                out.append({**d, 'class_name': self.unknown_label,
+                            'class_id': -1})
+        return out
+
+    # Reuse the LiteInference draw/run methods so the rest of the script
+    # treats MergedEngine like any other engine.
+    draw = None  # set after LiteInference is defined; see end of file
+    run = None
 
 
 class LiteInference:
@@ -317,7 +397,8 @@ class LiteInference:
         output = self.session.run(self.output_names, {self.input_name: img_chw})[0]
 
         # Postprocess
-        return postprocess_yolov8(output, frame.shape[:2], scale, pad, self.conf)
+        return postprocess_yolov8(output, frame.shape[:2], scale, pad, self.conf,
+                                  class_names=self.class_names)
 
     def draw(self, frame, detections, fps=0):
         vis = frame.copy()
@@ -430,6 +511,8 @@ class LiteInference:
 # TRT path doesn't have to reimplement them.
 TRTInference.draw = LiteInference.draw
 TRTInference.run = LiteInference.run
+MergedEngine.draw = LiteInference.draw
+MergedEngine.run = LiteInference.run
 
 
 def main():
