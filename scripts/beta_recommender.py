@@ -693,12 +693,19 @@ def make_beta_animation(image: np.ndarray, stances: Sequence[Stance],
                         hold_first_seconds: float = 1.0,
                         hold_last_seconds: float = 1.5,
                         all_route_holds: Optional[Sequence[HoldNode]] = None,
-                        body_height: Optional[float] = None
+                        body_height: Optional[float] = None,
+                        retriever=None,
                         ) -> int:
     """Write an mp4 of the climber moving from stance to stance.
 
-    Only the moving limb interpolates between stances; the other 3 stay put,
-    matching how a climber actually advances (one limb at a time).
+    With `retriever=None` (default): geometric stick figure, only the moving
+    limb interpolates between stances.
+
+    With a `StanceRetriever` instance: per stance, query the retrieval
+    library for a real climber pose and warp it onto the recommended limb
+    positions; between consecutive stances, lerp every keypoint of the two
+    retrieved poses so the figure transitions smoothly. Result: an mp4 of
+    real climbing postures sequenced along the recommended hold order.
     """
     h, w = image.shape[:2]
     writer = cv2.VideoWriter(str(output_path),
@@ -713,7 +720,68 @@ def make_beta_animation(image: np.ndarray, stances: Sequence[Stance],
     if body_height is None:
         body_height = _estimate_route_climber_height(stances)
 
-    # Hold first stance
+    # ---- Retrieval path: real climber poses ----
+    if retriever is not None:
+        from stance_retrieval import render_retrieved_pose
+        retrieved_poses = []
+        retrieval_meta = []
+        for s in stances:
+            hits = retriever.query(s.left_hand, s.right_hand,
+                                    s.left_foot, s.right_foot, k=1)
+            if hits:
+                retrieved_poses.append(hits[0].pose)
+                retrieval_meta.append(hits[0])
+            else:
+                retrieved_poses.append(None)
+                retrieval_meta.append(None)
+
+        def _frame_with_pose(pose: np.ndarray, status: str):
+            from stance_retrieval import RetrievalResult
+            shim = type('S', (), {'pose': pose,
+                                   'distance': 0.0,
+                                   'source': {},
+                                   'raw_pose': pose})()
+            return render_retrieved_pose(image, shim,
+                                          all_route_holds=all_route_holds,
+                                          status_text=status)
+
+        if retrieved_poses[0] is not None:
+            first = _frame_with_pose(
+                retrieved_poses[0],
+                f"Step 0 / {total_steps}  starting stance",
+            )
+            for _ in range(int(round(hold_first_seconds * fps))):
+                writer.write(first)
+                n_frames += 1
+
+        for i in range(1, len(stances)):
+            prev_p, curr_p = retrieved_poses[i - 1], retrieved_poses[i]
+            curr_s = stances[i]
+            if prev_p is None or curr_p is None:
+                continue
+            for f in range(frames_per_step):
+                t = _ease_out_quad((f + 1) / frames_per_step)
+                interp = prev_p.copy()
+                interp[:, :2] = (1 - t) * prev_p[:, :2] + t * curr_p[:, :2]
+                interp[:, 2] = np.minimum(prev_p[:, 2], curr_p[:, 2])
+                status = (f"Step {curr_s.step} / {total_steps}  "
+                          f"{curr_s.moving_limb} -> #{curr_s.target_hold_id}")
+                writer.write(_frame_with_pose(interp, status))
+                n_frames += 1
+
+        if retrieved_poses[-1] is not None:
+            last = _frame_with_pose(
+                retrieved_poses[-1],
+                f"Step {total_steps} / {total_steps}  finished",
+            )
+            for _ in range(int(round(hold_last_seconds * fps))):
+                writer.write(last)
+                n_frames += 1
+
+        writer.release()
+        return n_frames
+
+    # ---- Geometric path (default): stick figure with single-limb interp ----
     first = render_stance(image, stances[0],
                           all_route_holds=all_route_holds,
                           total_steps=total_steps,
@@ -722,7 +790,6 @@ def make_beta_animation(image: np.ndarray, stances: Sequence[Stance],
         writer.write(first)
         n_frames += 1
 
-    # Interpolate between stances
     for i in range(1, len(stances)):
         prev = stances[i - 1]
         curr = stances[i]
@@ -749,7 +816,6 @@ def make_beta_animation(image: np.ndarray, stances: Sequence[Stance],
             writer.write(frame)
             n_frames += 1
 
-    # Hold final stance
     last = render_stance(image, stances[-1],
                          all_route_holds=all_route_holds,
                          total_steps=total_steps,

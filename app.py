@@ -858,6 +858,13 @@ if uploaded_file is not None:
                                 frames_per_step = max(2, int(anim_fps * anim_step_ms / 1000))
                                 anim_path = ROOT / "outputs" / f"beta_{chosen_route.color}_{int(time.time())}.mp4"
                                 anim_path.parent.mkdir(parents=True, exist_ok=True)
+                                # If user picked Retrieval mode and library exists,
+                                # produce real-pose animation; otherwise geometric.
+                                anim_retriever = None
+                                if (render_mode.startswith("Retrieval")
+                                        and library_path.exists()):
+                                    from stance_retrieval import StanceRetriever
+                                    anim_retriever = StanceRetriever(str(library_path))
                                 with st.spinner(f"Rendering {len(stances)} stances..."):
                                     n = make_beta_animation(
                                         image, stances, anim_path,
@@ -865,6 +872,7 @@ if uploaded_file is not None:
                                         frames_per_step=frames_per_step,
                                         all_route_holds=beta_holds,
                                         body_height=consistent_body_h,
+                                        retriever=anim_retriever,
                                     )
                                 st.success(f"Wrote {n} frames -> `{anim_path.name}`")
                                 st.video(str(anim_path))
