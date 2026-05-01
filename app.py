@@ -768,6 +768,15 @@ if uploaded_file is not None:
                         if not stances:
                             st.info("Need at least 2 path holds to build a stance.")
                         else:
+                            from beta_recommender import _estimate_route_climber_height
+                            consistent_body_h = _estimate_route_climber_height(stances)
+                            scale_pct = st.slider(
+                                "Climber size (% of auto-fit)", 50, 200, 100, 10,
+                                key=f"beta_stance_scale_{chosen_idx}",
+                                help="Tune the figure size if it looks too big or too small.",
+                            )
+                            consistent_body_h *= (scale_pct / 100.0)
+
                             stance_idx = st.slider(
                                 "Step", 0, len(stances) - 1, 0,
                                 key=f"beta_stance_idx_{chosen_idx}",
@@ -777,6 +786,7 @@ if uploaded_file is not None:
                                 image, stances[stance_idx],
                                 all_route_holds=beta_holds,
                                 total_steps=stances[-1].step,
+                                body_height=consistent_body_h,
                             )
                             st.image(bgr_to_rgb(stance_vis), use_container_width=True)
 
@@ -802,6 +812,7 @@ if uploaded_file is not None:
                                         fps=anim_fps,
                                         frames_per_step=frames_per_step,
                                         all_route_holds=beta_holds,
+                                        body_height=consistent_body_h,
                                     )
                                 st.success(f"Wrote {n} frames -> `{anim_path.name}`")
                                 st.video(str(anim_path))

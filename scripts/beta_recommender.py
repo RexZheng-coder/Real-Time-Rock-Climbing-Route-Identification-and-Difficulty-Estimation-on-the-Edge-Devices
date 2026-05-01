@@ -454,41 +454,90 @@ _JOINT_COLOUR = (255, 255, 255)        # white joint dots
 _JOINT_OUTLINE = (40, 40, 40)
 
 
-def _bend_point(a: Tuple[float, float], b: Tuple[float, float],
-                outward_sign: int, body_height: float,
-                bend_ratio: float = 0.20) -> Tuple[float, float]:
-    """Return a point at the midpoint of segment a-b, offset perpendicular
-    by `bend_ratio * body_height` in the direction given by `outward_sign`
-    (+1 = right of a->b, -1 = left). Used for elbow / knee placement.
+def _midpoint(a, b):
+    return ((a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0)
+
+
+def _length(a, b):
+    return math.hypot(b[0] - a[0], b[1] - a[1])
+
+
+def _unit(a, b):
+    L = _length(a, b)
+    if L < 1e-6:
+        return (0.0, 0.0), 0.0
+    return ((b[0] - a[0]) / L, (b[1] - a[1]) / L), L
+
+
+def _perp(v):
+    """90° clockwise rotation in image coords (y grows downward)."""
+    return (-v[1], v[0])
+
+
+def _joint_via_law_of_cosines(root, end, segment_length, outward_unit):
+    """Place an articulated joint between `root` and `end` such that
+    |root->joint| = |joint->end| = segment_length, bending toward
+    `outward_unit`. If end is too far for the segment to reach, the joint
+    falls back to the midpoint along root->end (over-extended limb).
     """
-    mx, my = (a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0
-    dx, dy = b[0] - a[0], b[1] - a[1]
-    L = math.hypot(dx, dy)
-    if L < 1e-3:
-        return (mx, my)
-    # Perpendicular unit vector (rotate dx,dy by 90deg)
-    px, py = -dy / L, dx / L
-    offset = bend_ratio * body_height * outward_sign
-    return (mx + px * offset, my + py * offset)
+    direction, dist = _unit(root, end)
+    if dist <= 0:
+        return _midpoint(root, end)
+    if dist >= 2 * segment_length:
+        # arm/leg over-extended, put joint slightly inside on the line
+        return (root[0] + direction[0] * segment_length,
+                root[1] + direction[1] * segment_length)
+    half_d = dist / 2.0
+    bend = math.sqrt(max(segment_length * segment_length - half_d * half_d, 0.0))
+    midpoint = (root[0] + direction[0] * half_d, root[1] + direction[1] * half_d)
+    # perpendicular in the outward direction
+    perp = _perp(direction)
+    # if perp points opposite to desired outward, flip
+    dot = perp[0] * outward_unit[0] + perp[1] * outward_unit[1]
+    if dot < 0:
+        perp = (-perp[0], -perp[1])
+    return (midpoint[0] + perp[0] * bend, midpoint[1] + perp[1] * bend)
+
+
+def _estimate_route_climber_height(stances: Sequence[Stance]) -> float:
+    """One climber height for the entire climb so the figure stays
+    consistent across frames. Use the route's vertical span; a typical
+    boulder/route is ~3.5 body heights tall.
+    """
+    if not stances:
+        return 200.0
+    ys = []
+    for s in stances:
+        ys.extend([s.left_hand[1], s.right_hand[1],
+                   s.left_foot[1], s.right_foot[1]])
+    span = max(ys) - min(ys)
+    return max(span / 3.5, 80.0)
 
 
 def _estimate_body_height(stance: Stance) -> float:
-    """Use the vertical distance between the average hand and average foot
-    as the climber's torso+leg span; multiply for full body height (head
-    sits above shoulders).
+    """Per-stance body height estimate. Used as a fallback when no
+    pre-computed climber height is supplied.
     """
     avg_hand_y = (stance.left_hand[1] + stance.right_hand[1]) / 2.0
     avg_foot_y = (stance.left_foot[1] + stance.right_foot[1]) / 2.0
-    span = max(avg_foot_y - avg_hand_y, 1.0)
-    # span ≈ shoulders→ankles ≈ 0.85 of total height; head adds another 15%.
+    span = max(avg_foot_y - avg_hand_y, 80.0)
     return span / 0.85
 
 
 def render_stance(image: np.ndarray, stance: Stance,
                   all_route_holds: Optional[Sequence[HoldNode]] = None,
-                  total_steps: Optional[int] = None) -> np.ndarray:
-    """Render a proportionally sized articulated stick figure with head,
-    shoulders, hips, elbows, knees on top of the wall image.
+                  total_steps: Optional[int] = None,
+                  body_height: Optional[float] = None) -> np.ndarray:
+    """Render an anatomically constrained stick figure on top of the wall.
+
+    Body height is fixed (computed once for the whole climb if `body_height`
+    is supplied) so the figure does not grow/shrink between stances.
+    Shoulders are placed near the average hand position; hips near the
+    average foot position; the torso connects them and is allowed to tilt.
+    Elbows and knees use law-of-cosines so the upper and lower limb
+    segments are always the correct length — when the climber reaches
+    far, the elbow / knee straightens; when folded, it bends visibly.
+    Bends point outward (away from the body axis), giving a natural look.
     """
     vis = image.copy()
     if all_route_holds:
@@ -499,39 +548,71 @@ def render_stance(image: np.ndarray, stance: Stance,
     LH, RH = stance.left_hand, stance.right_hand
     LF, RF = stance.left_foot, stance.right_foot
 
-    body_h = _estimate_body_height(stance)
-    line_w = max(3, int(round(body_h * 0.018)))     # scales with figure size
-    joint_r = max(4, int(round(body_h * 0.020)))
-    end_r = max(8, int(round(body_h * 0.035)))
+    body_h = body_height if body_height is not None else _estimate_body_height(stance)
+    line_w = max(3, int(round(body_h * 0.030)))
+    joint_r = max(4, int(round(body_h * 0.024)))
+    end_r = max(8, int(round(body_h * 0.040)))
 
-    # Body axis: mid-shoulder above CoG, mid-hip below CoG.
+    # Anthropometric proportions
+    arm_seg_len = body_h * 0.20      # upper arm = forearm = 20% body height
+    leg_seg_len = body_h * 0.25      # thigh = shin = 25% body height
+    shoulder_w = body_h * 0.24
+    hip_w = body_h * 0.20
+    head_r = max(int(round(body_h * 0.07)), 8)
+    torso_len = body_h * 0.34        # shoulder-to-hip vertical span
+
+    # ---- Anchor mid_shoulder near hands, mid_hip near feet, but constrained
+    # by anatomical reach so the body actually leans toward the work limbs.
+    mid_hand = _midpoint(LH, RH)
+    mid_foot = _midpoint(LF, RF)
+    avg_dir, avg_len = _unit(mid_hand, mid_foot)
+    if avg_len < 1e-6:
+        avg_dir = (0.0, 1.0)
+
+    # mid_shoulder sits a short distance below mid_hand, along the body axis.
+    # Pull it slightly toward mid_foot so the torso doesn't get crushed.
+    desired_torso_along_axis = max(min(torso_len, avg_len * 0.7), torso_len * 0.5)
+    mid_shoulder = (mid_hand[0] + avg_dir[0] * (arm_seg_len * 0.6),
+                    mid_hand[1] + avg_dir[1] * (arm_seg_len * 0.6))
+    mid_hip = (mid_shoulder[0] + avg_dir[0] * desired_torso_along_axis,
+               mid_shoulder[1] + avg_dir[1] * desired_torso_along_axis)
+
+    # Tilt: shoulders/hips lie perpendicular to the torso axis.
+    torso_dir, _ = _unit(mid_shoulder, mid_hip)
+    if torso_dir == (0.0, 0.0):
+        torso_dir = (0.0, 1.0)
+    perp = _perp(torso_dir)            # +perp is body's right side in 2D
+
+    LS = (mid_shoulder[0] - perp[0] * shoulder_w / 2,
+          mid_shoulder[1] - perp[1] * shoulder_w / 2)
+    RS = (mid_shoulder[0] + perp[0] * shoulder_w / 2,
+          mid_shoulder[1] + perp[1] * shoulder_w / 2)
+    LHip = (mid_hip[0] - perp[0] * hip_w / 2,
+            mid_hip[1] - perp[1] * hip_w / 2)
+    RHip = (mid_hip[0] + perp[0] * hip_w / 2,
+            mid_hip[1] + perp[1] * hip_w / 2)
+
+    # Head sits above the shoulders (opposite to torso direction).
+    neck = (mid_shoulder[0] - torso_dir[0] * (head_r * 0.6),
+            mid_shoulder[1] - torso_dir[1] * (head_r * 0.6))
+    head_centre = (mid_shoulder[0] - torso_dir[0] * (head_r * 1.7),
+                   mid_shoulder[1] - torso_dir[1] * (head_r * 1.7))
+
+    # ---- Elbows: bend outward (away from body centre).
+    body_centre = mid_shoulder  # outward = direction away from body centre
+    def outward_from_body(p):
+        d, _ = _unit(body_centre, p)
+        if d == (0.0, 0.0):
+            return perp
+        return d
+    LE = _joint_via_law_of_cosines(LS, LH, arm_seg_len, outward_from_body(LS))
+    RE = _joint_via_law_of_cosines(RS, RH, arm_seg_len, outward_from_body(RS))
+    # ---- Knees: same idea, body centre is the hip mid for legs.
+    body_centre = mid_hip
+    LK = _joint_via_law_of_cosines(LHip, LF, leg_seg_len, outward_from_body(LHip))
+    RK = _joint_via_law_of_cosines(RHip, RF, leg_seg_len, outward_from_body(RHip))
+
     cog = stance.cog
-    avg_hand_y = (LH[1] + RH[1]) / 2.0
-    avg_foot_y = (LF[1] + RF[1]) / 2.0
-    avg_hand_x = (LH[0] + RH[0]) / 2.0
-    avg_foot_x = (LF[0] + RF[0]) / 2.0
-    # Shoulders sit roughly 1/4 of the way from hands toward feet
-    shoulder_y = avg_hand_y + (avg_foot_y - avg_hand_y) * 0.20
-    hip_y = avg_hand_y + (avg_foot_y - avg_hand_y) * 0.60
-    body_x = (avg_hand_x + avg_foot_x) / 2.0
-    shoulder_w = body_h * 0.24       # ~24% of body height
-    hip_w = body_h * 0.20            # ~20% of body height
-    LS = (body_x - shoulder_w / 2, shoulder_y)
-    RS = (body_x + shoulder_w / 2, shoulder_y)
-    LHip = (body_x - hip_w / 2, hip_y)
-    RHip = (body_x + hip_w / 2, hip_y)
-
-    # Head: above mid-shoulder, radius ~8% body height
-    head_r = max(int(round(body_h * 0.08)), 8)
-    neck = (body_x, shoulder_y - body_h * 0.06)
-    head_centre = (body_x, shoulder_y - body_h * 0.18)
-
-    # Elbows: bent slightly outward + downward (climber pulling).
-    LE = _bend_point(LS, LH, outward_sign=-1, body_height=body_h, bend_ratio=0.10)
-    RE = _bend_point(RS, RH, outward_sign=+1, body_height=body_h, bend_ratio=0.10)
-    # Knees: bent outward + forward.
-    LK = _bend_point(LHip, LF, outward_sign=-1, body_height=body_h, bend_ratio=0.18)
-    RK = _bend_point(RHip, RF, outward_sign=+1, body_height=body_h, bend_ratio=0.18)
 
     def line(a, b, colour, width):
         cv2.line(vis, (int(a[0]), int(a[1])), (int(b[0]), int(b[1])),
@@ -611,7 +692,8 @@ def make_beta_animation(image: np.ndarray, stances: Sequence[Stance],
                         frames_per_step: int = 20,
                         hold_first_seconds: float = 1.0,
                         hold_last_seconds: float = 1.5,
-                        all_route_holds: Optional[Sequence[HoldNode]] = None
+                        all_route_holds: Optional[Sequence[HoldNode]] = None,
+                        body_height: Optional[float] = None
                         ) -> int:
     """Write an mp4 of the climber moving from stance to stance.
 
@@ -628,11 +710,14 @@ def make_beta_animation(image: np.ndarray, stances: Sequence[Stance],
         return 0
 
     total_steps = stances[-1].step
+    if body_height is None:
+        body_height = _estimate_route_climber_height(stances)
 
     # Hold first stance
     first = render_stance(image, stances[0],
                           all_route_holds=all_route_holds,
-                          total_steps=total_steps)
+                          total_steps=total_steps,
+                          body_height=body_height)
     for _ in range(int(round(hold_first_seconds * fps))):
         writer.write(first)
         n_frames += 1
@@ -659,14 +744,16 @@ def make_beta_animation(image: np.ndarray, stances: Sequence[Stance],
             )
             frame = render_stance(image, interp,
                                   all_route_holds=all_route_holds,
-                                  total_steps=total_steps)
+                                  total_steps=total_steps,
+                                  body_height=body_height)
             writer.write(frame)
             n_frames += 1
 
     # Hold final stance
     last = render_stance(image, stances[-1],
                          all_route_holds=all_route_holds,
-                         total_steps=total_steps)
+                         total_steps=total_steps,
+                         body_height=body_height)
     for _ in range(int(round(hold_last_seconds * fps))):
         writer.write(last)
         n_frames += 1
