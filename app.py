@@ -16,8 +16,11 @@ from pathlib import Path
 import sys
 import io
 import json
+import time
+import tempfile
 from PIL import Image
 from collections import defaultdict
+from ultralytics import YOLO
 
 ROOT = Path(__file__).parent
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -698,6 +701,150 @@ else:
                 f"<span style='color:{css};font-size:16px'><b>{name}</b></span><br>"
                 f"<span style='font-size:12px'>{desc}</span></div>",
                 unsafe_allow_html=True)
+
+st.markdown("---")
+
+# ============================================================
+# Pose & Beta Analysis (Video)
+# ============================================================
+st.subheader("Pose & Beta Analysis (Video)")
+st.caption(
+    "Upload a climbing video; YOLOv8n-pose locates the climber and overlays "
+    "a 17-keypoint skeleton on every frame. Optionally also runs the hold "
+    "detector to set up beta extraction (which hold each wrist/ankle is on)."
+)
+
+video_col_left, video_col_right = st.columns([2, 3])
+
+with video_col_left:
+    pose_video_file = st.file_uploader(
+        "Climbing video", type=["mp4", "mov", "avi", "mkv"], key="pose_video_upload",
+    )
+    suggest_videos = sorted((ROOT / "outputs").glob("jetson_run_*/camera_output*.mp4"))
+    suggest_choice = None
+    if suggest_videos:
+        labels = ["(none)"] + [str(p.relative_to(ROOT)) for p in suggest_videos]
+        picked = st.selectbox("...or pick a Jetson recording", labels, index=0,
+                              key="pose_video_pick")
+        if picked != "(none)":
+            suggest_choice = ROOT / picked
+
+    overlay_holds = st.checkbox("Also overlay hold detections", value=False,
+                                 help="Adds a second model pass per frame; ~2x slower.")
+    pose_max_frames = st.number_input("Max frames (0 = full)", 0, 100000, 600, 30,
+                                       key="pose_max_frames")
+    pose_conf = st.slider("Pose confidence", 0.05, 0.9, 0.25, 0.05, key="pose_conf")
+
+with video_col_right:
+    pose_status = st.empty()
+    pose_video_holder = st.empty()
+
+run_pose = st.button("Run pose analysis", type="primary",
+                      disabled=(pose_video_file is None and suggest_choice is None))
+
+if run_pose:
+    # Resolve input source
+    if pose_video_file is not None:
+        in_path = Path(tempfile.gettempdir()) / f"rcri_pose_in_{int(time.time())}.mp4"
+        in_path.write_bytes(pose_video_file.read())
+    else:
+        in_path = suggest_choice
+
+    out_path = Path("outputs") / f"pose_{in_path.stem}_{int(time.time())}.mp4"
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+
+    cap = cv2.VideoCapture(str(in_path))
+    if not cap.isOpened():
+        st.error(f"Could not open video: {in_path}")
+    else:
+        fps_in = cap.get(cv2.CAP_PROP_FPS) or 20
+        w_in = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+        h_in = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+        total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+        target_frames = total_frames if pose_max_frames == 0 else min(total_frames, int(pose_max_frames))
+
+        pose_status.info(f"Source: {w_in}×{h_in} @ {fps_in:.0f}fps, {total_frames} frames "
+                          f"→ processing {target_frames}")
+
+        pose_model = YOLO("yolov8n-pose.pt")  # ultralytics auto-downloads if missing
+        hold_model_for_video = None
+        if overlay_holds and hold_model_path and Path(hold_model_path).exists():
+            hold_model_for_video = load_model(hold_model_path)
+
+        writer = cv2.VideoWriter(
+            str(out_path), cv2.VideoWriter_fourcc(*"mp4v"), fps_in, (w_in, h_in)
+        )
+
+        # COCO 17-keypoint skeleton
+        SKELETON = [(5, 6), (5, 7), (7, 9), (6, 8), (8, 10),
+                    (5, 11), (6, 12), (11, 12), (11, 13), (13, 15),
+                    (12, 14), (14, 16), (0, 1), (0, 2), (1, 3), (2, 4)]
+
+        progress = st.progress(0.0)
+        per_frame_counts = []
+        frame_idx = 0
+        while frame_idx < target_frames:
+            ret, frame = cap.read()
+            if not ret:
+                break
+
+            r = pose_model(frame, imgsz=416, conf=pose_conf, verbose=False)[0]
+            vis = frame.copy()
+            persons = 0
+            if r.keypoints is not None and r.boxes is not None:
+                for box, kpts in zip(r.boxes, r.keypoints):
+                    persons += 1
+                    x1, y1, x2, y2 = box.xyxy[0].cpu().numpy().astype(int)
+                    cv2.rectangle(vis, (x1, y1), (x2, y2), (0, 255, 255), 2)
+                    kp = kpts.data[0].cpu().numpy()  # [17, 3]
+                    for a, b in SKELETON:
+                        if kp[a, 2] > 0.3 and kp[b, 2] > 0.3:
+                            cv2.line(vis, (int(kp[a, 0]), int(kp[a, 1])),
+                                     (int(kp[b, 0]), int(kp[b, 1])), (0, 255, 0), 2)
+                    for x, y, c in kp:
+                        if c > 0.3:
+                            cv2.circle(vis, (int(x), int(y)), 3, (0, 0, 255), -1)
+
+            holds_n = 0
+            if hold_model_for_video is not None:
+                hr = hold_model_for_video(frame, imgsz=416, conf=conf_threshold,
+                                          verbose=False)[0]
+                holds_n = len(hr.boxes)
+                for hb in hr.boxes:
+                    hx1, hy1, hx2, hy2 = hb.xyxy[0].cpu().numpy().astype(int)
+                    cv2.rectangle(vis, (hx1, hy1), (hx2, hy2), (255, 128, 0), 1)
+
+            cv2.rectangle(vis, (0, 0), (260, 26), (0, 0, 0), -1)
+            cv2.putText(vis, f"frame {frame_idx + 1}/{target_frames}  persons:{persons}  holds:{holds_n}",
+                        (8, 18), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (0, 255, 0), 1)
+
+            writer.write(vis)
+            per_frame_counts.append((persons, holds_n))
+            frame_idx += 1
+
+            if frame_idx % 10 == 0 or frame_idx == target_frames:
+                progress.progress(frame_idx / max(target_frames, 1))
+                pose_status.info(f"frame {frame_idx}/{target_frames}  "
+                                 f"persons:{persons}  holds:{holds_n}")
+
+        cap.release()
+        writer.release()
+
+        total_persons = sum(c[0] for c in per_frame_counts)
+        frames_with_person = sum(1 for c in per_frame_counts if c[0] > 0)
+        pose_status.success(
+            f"Done. {len(per_frame_counts)} frames processed, "
+            f"{frames_with_person} had a climber, total persons emitted: {total_persons}. "
+            f"Saved to `{out_path}`."
+        )
+        with pose_video_holder.container():
+            st.video(str(out_path))
+            st.download_button(
+                "Download annotated video",
+                out_path.read_bytes(),
+                file_name=out_path.name,
+                mime="video/mp4",
+            )
 
 st.markdown("---")
 st.markdown("<div style='text-align:center'><p>RCRI Climbing Hold Detection | Columbia University E6792</p></div>",

@@ -267,6 +267,184 @@ def make_engine(model_path, conf):
     return LiteInference(model_path, conf=conf)
 
 
+# COCO 17-keypoint skeleton edges for visualisation (pairs of indices).
+COCO_SKELETON = [
+    (5, 6), (5, 7), (7, 9), (6, 8), (8, 10),     # shoulders + arms
+    (5, 11), (6, 12), (11, 12),                  # torso
+    (11, 13), (13, 15), (12, 14), (14, 16),      # legs
+    (0, 1), (0, 2), (1, 3), (2, 4),              # head
+]
+COCO_KPT_NAMES = [
+    'nose', 'l_eye', 'r_eye', 'l_ear', 'r_ear',
+    'l_shoulder', 'r_shoulder', 'l_elbow', 'r_elbow',
+    'l_wrist', 'r_wrist', 'l_hip', 'r_hip',
+    'l_knee', 'r_knee', 'l_ankle', 'r_ankle',
+]
+
+
+def postprocess_pose(output, orig_shape, scale, pad,
+                     conf_threshold=0.25, iou_threshold=0.45):
+    """YOLOv8-pose postprocess.
+
+    output: numpy array [1, 56, N]  (4 bbox + 1 person-conf + 17*3 kpts)
+    Returns list of dicts:
+        {'bbox': [x1,y1,x2,y2], 'confidence': float,
+         'keypoints': [(x, y, conf), ...] (17 entries)}
+    """
+    pred = output[0].T  # [N, 56]
+    box_xywh = pred[:, :4]
+    conf = pred[:, 4]
+    kpts = pred[:, 5:].reshape(-1, 17, 3)  # [N, 17, (x, y, vis)]
+
+    mask = conf >= conf_threshold
+    box_xywh = box_xywh[mask]
+    conf = conf[mask]
+    kpts = kpts[mask]
+    if len(box_xywh) == 0:
+        return []
+
+    boxes = np.zeros_like(box_xywh)
+    boxes[:, 0] = box_xywh[:, 0] - box_xywh[:, 2] / 2
+    boxes[:, 1] = box_xywh[:, 1] - box_xywh[:, 3] / 2
+    boxes[:, 2] = box_xywh[:, 0] + box_xywh[:, 2] / 2
+    boxes[:, 3] = box_xywh[:, 1] + box_xywh[:, 3] / 2
+
+    keep = nms(boxes, conf, iou_threshold)
+    boxes = boxes[keep]
+    conf = conf[keep]
+    kpts = kpts[keep]
+
+    pad_w, pad_h = pad
+    boxes[:, [0, 2]] = (boxes[:, [0, 2]] - pad_w) / scale
+    boxes[:, [1, 3]] = (boxes[:, [1, 3]] - pad_h) / scale
+    h_orig, w_orig = orig_shape
+    boxes[:, [0, 2]] = boxes[:, [0, 2]].clip(0, w_orig)
+    boxes[:, [1, 3]] = boxes[:, [1, 3]].clip(0, h_orig)
+    # keypoints: same letterbox transform, x and y separately
+    kpts[..., 0] = (kpts[..., 0] - pad_w) / scale
+    kpts[..., 1] = (kpts[..., 1] - pad_h) / scale
+
+    out = []
+    for box, c, kp in zip(boxes, conf, kpts):
+        x1, y1, x2, y2 = box.astype(int)
+        out.append({
+            'bbox': [int(x1), int(y1), int(x2), int(y2)],
+            'confidence': float(c),
+            'keypoints': [(float(p[0]), float(p[1]), float(p[2])) for p in kp],
+        })
+    return out
+
+
+class PoseInference:
+    """YOLOv8-pose runner. Same backend selection as detection (.onnx via
+    onnxruntime, .engine via TensorRT). Output: list of person dicts with
+    bbox + 17 COCO keypoints.
+    """
+
+    def __init__(self, model_path, conf=0.25):
+        self.conf = conf
+        if str(model_path).endswith('.engine'):
+            if not _TRT_AVAILABLE:
+                raise ImportError("TensorRT/pycuda not available.")
+            self._init_trt(model_path)
+            self._backend = 'trt'
+        else:
+            if not _ORT_AVAILABLE:
+                raise ImportError("onnxruntime not installed.")
+            self._init_ort(model_path)
+            self._backend = 'ort'
+        # Class names = "person" only (COCO pose is single-class)
+        self.class_names = ['person']
+
+    def _init_ort(self, p):
+        print(f"Loading pose ONNX: {p}")
+        providers = [pp for pp in ['CUDAExecutionProvider', 'CPUExecutionProvider']
+                     if pp in ort.get_available_providers()]
+        self.session = ort.InferenceSession(p, providers=providers)
+        self.input_name = self.session.get_inputs()[0].name
+        self.output_names = [o.name for o in self.session.get_outputs()]
+        shape = self.session.get_inputs()[0].shape
+        self.imgsz = next((d for d in reversed(shape) if isinstance(d, int) and d > 0), 416)
+        # Warmup
+        dummy = np.zeros((1, 3, self.imgsz, self.imgsz), dtype=np.float32)
+        for _ in range(3):
+            self.session.run(self.output_names, {self.input_name: dummy})
+        print(f"  pose ready, imgsz={self.imgsz}")
+
+    def _init_trt(self, p):
+        print(f"Loading pose TRT engine: {p}")
+        logger = trt.Logger(trt.Logger.WARNING)
+        with open(p, 'rb') as f, trt.Runtime(logger) as rt:
+            self.engine = rt.deserialize_cuda_engine(f.read())
+        self.context = self.engine.create_execution_context()
+        self.stream = cuda.Stream()
+        self.bindings = []
+        for i in range(self.engine.num_bindings):
+            shape = tuple(self.engine.get_binding_shape(i))
+            dtype = trt.nptype(self.engine.get_binding_dtype(i))
+            host = np.empty(int(np.prod(shape)), dtype=dtype)
+            dev = cuda.mem_alloc(host.nbytes)
+            self.bindings.append(int(dev))
+            if self.engine.binding_is_input(i):
+                self.host_in, self.dev_in = host, dev
+                self.input_shape = shape
+            else:
+                self.host_out, self.dev_out = host, dev
+                self.output_shape = shape
+        self.imgsz = int(self.input_shape[-1])
+        # Warmup
+        dummy = np.zeros(self.input_shape, dtype=np.float32).ravel()
+        for _ in range(3):
+            np.copyto(self.host_in, dummy)
+            cuda.memcpy_htod_async(self.dev_in, self.host_in, self.stream)
+            self.context.execute_async_v2(self.bindings, self.stream.handle)
+            cuda.memcpy_dtoh_async(self.host_out, self.dev_out, self.stream)
+            self.stream.synchronize()
+        print(f"  pose TRT ready, imgsz={self.imgsz}")
+
+    def detect(self, frame):
+        img, scale, pad = letterbox(frame, self.imgsz)
+        img_rgb = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
+        img_n = img_rgb.astype(np.float32) / 255.0
+        img_chw = np.transpose(img_n, (2, 0, 1))[np.newaxis, ...]
+
+        if self._backend == 'ort':
+            out = self.session.run(self.output_names, {self.input_name: img_chw})[0]
+        else:
+            np.copyto(self.host_in, img_chw.ravel())
+            cuda.memcpy_htod_async(self.dev_in, self.host_in, self.stream)
+            self.context.execute_async_v2(self.bindings, self.stream.handle)
+            cuda.memcpy_dtoh_async(self.host_out, self.dev_out, self.stream)
+            self.stream.synchronize()
+            out = self.host_out.reshape(self.output_shape)
+        return postprocess_pose(out, frame.shape[:2], scale, pad, self.conf)
+
+    def draw(self, frame, persons, fps=0):
+        """Draw bbox + skeleton on the frame."""
+        vis = frame.copy()
+        for p in persons:
+            x1, y1, x2, y2 = p['bbox']
+            cv2.rectangle(vis, (x1, y1), (x2, y2), (0, 255, 255), 2)
+            cv2.putText(vis, f"person {p['confidence']:.0%}", (x1, max(y1 - 5, 12)),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.4, (0, 255, 255), 1)
+            kpts = p['keypoints']
+            # skeleton edges
+            for a, b in COCO_SKELETON:
+                xa, ya, ca = kpts[a]
+                xb, yb, cb = kpts[b]
+                if ca > 0.3 and cb > 0.3:
+                    cv2.line(vis, (int(xa), int(ya)), (int(xb), int(yb)),
+                             (0, 255, 0), 2)
+            # keypoints
+            for (x, y, c) in kpts:
+                if c > 0.3:
+                    cv2.circle(vis, (int(x), int(y)), 3, (0, 0, 255), -1)
+        cv2.rectangle(vis, (0, 0), (180, 30), (0, 0, 0), -1)
+        cv2.putText(vis, f"FPS:{fps:.1f} persons:{len(persons)}", (8, 20),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.4, (0, 255, 0), 1)
+        return vis
+
+
 def _iou_xyxy(a, b):
     """IoU between two [x1,y1,x2,y2] boxes."""
     xa = max(a[0], b[0]); ya = max(a[1], b[1])
