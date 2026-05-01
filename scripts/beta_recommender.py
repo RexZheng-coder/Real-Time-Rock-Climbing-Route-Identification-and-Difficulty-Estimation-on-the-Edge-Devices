@@ -334,47 +334,98 @@ class Stance:
 
 def path_to_stances(steps: Sequence[BetaStep],
                     image_shape: Tuple[int, int]) -> List[Stance]:
-    """Convert hand-only path into 4-limb stance sequence.
+    """Convert ordered route holds into a sequence of 4-limb stances.
 
-    Climbing diagonal cycle: hands placed first, then RF, LH, LF, RH, ...
-    The two starting hands occupy steps[0] and steps[1]; from steps[2]
-    onward each path hold is the target of the next limb in the cycle.
-    Feet that have not yet received a target stay at the starting foot
-    position.
+    Matched-diagonal climbing pattern (every limb stays ON-route):
+      Initial: LF=path[0], RF=path[1], LH=path[2], RH=path[3]
+      Cycle:   LH advances -> next route hold; RF then takes LH's vacated
+               hold; RH advances; LF takes RH's vacated hold; repeat.
+    Each move advances exactly one limb; the other three stay anchored.
+    For paths shorter than 4 holds we fall back to a simple "feet at the
+    bottom of the image" approximation since you can't really start a
+    climb on fewer than 4 contact points.
     """
-    if len(steps) < 2:
+    n = len(steps)
+    if n < 2:
         return []
-    h_img = image_shape[0]
-    s0, s1 = steps[0], steps[1]
 
-    # Starting feet: below the lower hand, near image bottom but pulled up
-    # toward the body so the figure looks natural.
-    route_top = min(s.cy for s in steps)
-    route_bottom = max(s.cy for s in steps)
-    route_height = max(route_bottom - route_top, 50.0)
-    foot_y = min(h_img * 0.95, route_bottom + route_height * 0.4)
-    LH = (s0.cx, s0.cy)
-    RH = (s1.cx, s1.cy)
-    LF = (s0.cx - 25, foot_y)
-    RF = (s1.cx + 25, foot_y)
+    if n < 4:
+        # Tiny path — fake feet near the image bottom and use the available holds for hands.
+        h_img = image_shape[0]
+        s0 = steps[0]
+        s1 = steps[1] if n > 1 else steps[0]
+        route_top = min(s.cy for s in steps)
+        route_bottom = max(s.cy for s in steps)
+        route_height = max(route_bottom - route_top, 50.0)
+        foot_y = min(h_img * 0.95, route_bottom + route_height * 0.4)
+        LH = (s0.cx, s0.cy)
+        RH = (s1.cx, s1.cy)
+        LF = (s0.cx - 25, foot_y)
+        RF = (s1.cx + 25, foot_y)
+        stances = [Stance(0, LH, RH, LF, RF)]
+        if n > 2:
+            s2 = steps[2]
+            stances.append(Stance(
+                step=1,
+                left_hand=(s2.cx, s2.cy), right_hand=RH,
+                left_foot=LF, right_foot=RF,
+                moving_limb='left_hand', target_hold_id=s2.hold_id,
+                target_class=s2.class_name,
+            ))
+        return stances
 
+    pos = lambda i: (steps[i].cx, steps[i].cy)
+
+    LF_idx, RF_idx = 0, 1
+    LH_idx, RH_idx = 2, 3
+    LH, RH = pos(LH_idx), pos(RH_idx)
+    LF, RF = pos(LF_idx), pos(RF_idx)
     stances: List[Stance] = [Stance(0, LH, RH, LF, RF)]
 
-    # Diagonal cycle: after both hands placed, advance feet first then alternate.
-    cycle = ["right_foot", "left_hand", "left_foot", "right_hand"]
-    for i in range(2, len(steps)):
-        prev = stances[-1]
-        s = steps[i]
-        limb = cycle[(i - 2) % 4]
-        new_pos = (s.cx, s.cy)
-        kw = dict(
-            step=i - 1,
-            left_hand=prev.left_hand, right_hand=prev.right_hand,
-            left_foot=prev.left_foot, right_foot=prev.right_foot,
-            moving_limb=limb, target_hold_id=s.hold_id, target_class=s.class_name,
-        )
-        kw[limb] = new_pos
-        stances.append(Stance(**kw))
+    # Cycle: LH up, RF takes LH's old spot, RH up, LF takes RH's old spot.
+    cycle = ["left_hand", "right_foot", "right_hand", "left_foot"]
+    next_unused = 4
+    move_idx = 0
+    last_LH_old = LH_idx  # what RF will take when LH next moves
+    last_RH_old = RH_idx  # what LF will take when RH next moves
+
+    while next_unused < n or move_idx % 2 == 1:
+        # We always end on a foot move so all 4 limbs settle.
+        limb = cycle[move_idx % 4]
+        new_idx = None
+        if limb == "left_hand":
+            if next_unused >= n:
+                break
+            last_LH_old = LH_idx
+            LH_idx = next_unused
+            new_idx = next_unused
+            next_unused += 1
+            LH = pos(LH_idx)
+        elif limb == "right_foot":
+            new_idx = last_LH_old
+            RF_idx = last_LH_old
+            RF = pos(RF_idx)
+        elif limb == "right_hand":
+            if next_unused >= n:
+                break
+            last_RH_old = RH_idx
+            RH_idx = next_unused
+            new_idx = next_unused
+            next_unused += 1
+            RH = pos(RH_idx)
+        else:  # left_foot
+            new_idx = last_RH_old
+            LF_idx = last_RH_old
+            LF = pos(LF_idx)
+
+        move_idx += 1
+        stances.append(Stance(
+            step=move_idx,
+            left_hand=LH, right_hand=RH, left_foot=LF, right_foot=RF,
+            moving_limb=limb,
+            target_hold_id=steps[new_idx].hold_id if new_idx is not None else None,
+            target_class=steps[new_idx].class_name if new_idx is not None else None,
+        ))
     return stances
 
 
@@ -397,64 +448,160 @@ _LIMB_LABEL = {
     "left_hand": "LH", "right_hand": "RH",
     "left_foot": "LF", "right_foot": "RF",
 }
+_BODY_COLOUR = (200, 200, 200)        # light grey for torso/head
+_LIMB_NEUTRAL = (180, 180, 180)        # neutral arm/leg colour
+_JOINT_COLOUR = (255, 255, 255)        # white joint dots
+_JOINT_OUTLINE = (40, 40, 40)
+
+
+def _bend_point(a: Tuple[float, float], b: Tuple[float, float],
+                outward_sign: int, body_height: float,
+                bend_ratio: float = 0.20) -> Tuple[float, float]:
+    """Return a point at the midpoint of segment a-b, offset perpendicular
+    by `bend_ratio * body_height` in the direction given by `outward_sign`
+    (+1 = right of a->b, -1 = left). Used for elbow / knee placement.
+    """
+    mx, my = (a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    L = math.hypot(dx, dy)
+    if L < 1e-3:
+        return (mx, my)
+    # Perpendicular unit vector (rotate dx,dy by 90deg)
+    px, py = -dy / L, dx / L
+    offset = bend_ratio * body_height * outward_sign
+    return (mx + px * offset, my + py * offset)
+
+
+def _estimate_body_height(stance: Stance) -> float:
+    """Use the vertical distance between the average hand and average foot
+    as the climber's torso+leg span; multiply for full body height (head
+    sits above shoulders).
+    """
+    avg_hand_y = (stance.left_hand[1] + stance.right_hand[1]) / 2.0
+    avg_foot_y = (stance.left_foot[1] + stance.right_foot[1]) / 2.0
+    span = max(avg_foot_y - avg_hand_y, 1.0)
+    # span ≈ shoulders→ankles ≈ 0.85 of total height; head adds another 15%.
+    return span / 0.85
 
 
 def render_stance(image: np.ndarray, stance: Stance,
                   all_route_holds: Optional[Sequence[HoldNode]] = None,
                   total_steps: Optional[int] = None) -> np.ndarray:
-    """Draw the stick figure for one stance over the wall image."""
+    """Render a proportionally sized articulated stick figure with head,
+    shoulders, hips, elbows, knees on top of the wall image.
+    """
     vis = image.copy()
     if all_route_holds:
         for h in all_route_holds:
             cv2.rectangle(vis, (h.bbox[0], h.bbox[1]),
                           (h.bbox[2], h.bbox[3]), (220, 220, 220), 1)
 
+    LH, RH = stance.left_hand, stance.right_hand
+    LF, RF = stance.left_foot, stance.right_foot
+
+    body_h = _estimate_body_height(stance)
+    line_w = max(3, int(round(body_h * 0.018)))     # scales with figure size
+    joint_r = max(4, int(round(body_h * 0.020)))
+    end_r = max(8, int(round(body_h * 0.035)))
+
+    # Body axis: mid-shoulder above CoG, mid-hip below CoG.
     cog = stance.cog
-    limbs = {
-        "left_hand": stance.left_hand,
-        "right_hand": stance.right_hand,
-        "left_foot": stance.left_foot,
-        "right_foot": stance.right_foot,
-    }
+    avg_hand_y = (LH[1] + RH[1]) / 2.0
+    avg_foot_y = (LF[1] + RF[1]) / 2.0
+    avg_hand_x = (LH[0] + RH[0]) / 2.0
+    avg_foot_x = (LF[0] + RF[0]) / 2.0
+    # Shoulders sit roughly 1/4 of the way from hands toward feet
+    shoulder_y = avg_hand_y + (avg_foot_y - avg_hand_y) * 0.20
+    hip_y = avg_hand_y + (avg_foot_y - avg_hand_y) * 0.60
+    body_x = (avg_hand_x + avg_foot_x) / 2.0
+    shoulder_w = body_h * 0.24       # ~24% of body height
+    hip_w = body_h * 0.20            # ~20% of body height
+    LS = (body_x - shoulder_w / 2, shoulder_y)
+    RS = (body_x + shoulder_w / 2, shoulder_y)
+    LHip = (body_x - hip_w / 2, hip_y)
+    RHip = (body_x + hip_w / 2, hip_y)
 
-    # Limb segments from CoG. Highlight the moving limb thicker.
-    for name, pt in limbs.items():
-        col = _LIMB_BGR[name]
-        thick = 5 if stance.moving_limb == name else 3
-        cv2.line(vis, (int(cog[0]), int(cog[1])),
-                 (int(pt[0]), int(pt[1])), col, thick)
+    # Head: above mid-shoulder, radius ~8% body height
+    head_r = max(int(round(body_h * 0.08)), 8)
+    neck = (body_x, shoulder_y - body_h * 0.06)
+    head_centre = (body_x, shoulder_y - body_h * 0.18)
 
-    # Limb endpoints
-    for name, pt in limbs.items():
+    # Elbows: bent slightly outward + downward (climber pulling).
+    LE = _bend_point(LS, LH, outward_sign=-1, body_height=body_h, bend_ratio=0.10)
+    RE = _bend_point(RS, RH, outward_sign=+1, body_height=body_h, bend_ratio=0.10)
+    # Knees: bent outward + forward.
+    LK = _bend_point(LHip, LF, outward_sign=-1, body_height=body_h, bend_ratio=0.18)
+    RK = _bend_point(RHip, RF, outward_sign=+1, body_height=body_h, bend_ratio=0.18)
+
+    def line(a, b, colour, width):
+        cv2.line(vis, (int(a[0]), int(a[1])), (int(b[0]), int(b[1])),
+                 colour, width, lineType=cv2.LINE_AA)
+
+    def dot(p, r, colour, outline=None):
+        cv2.circle(vis, (int(p[0]), int(p[1])), r, colour, -1, lineType=cv2.LINE_AA)
+        if outline is not None:
+            cv2.circle(vis, (int(p[0]), int(p[1])), r, outline, 2, lineType=cv2.LINE_AA)
+
+    # ---- Torso quadrilateral (shoulders + hips) ----
+    line(LS, RS, _BODY_COLOUR, line_w)
+    line(LHip, RHip, _BODY_COLOUR, line_w)
+    line(LS, LHip, _BODY_COLOUR, line_w)
+    line(RS, RHip, _BODY_COLOUR, line_w)
+    line(neck, head_centre, _BODY_COLOUR, line_w)
+    # head silhouette
+    dot(head_centre, head_r, _BODY_COLOUR, outline=_JOINT_OUTLINE)
+
+    # ---- Limbs (each limb gets its own colour) ----
+    # Left arm
+    arm_w = max(line_w + 1, line_w)
+    line(LS, LE, _LIMB_BGR['left_hand'] if stance.moving_limb == 'left_hand' else _LIMB_NEUTRAL, arm_w)
+    line(LE, LH, _LIMB_BGR['left_hand'], arm_w + (2 if stance.moving_limb == 'left_hand' else 0))
+    # Right arm
+    line(RS, RE, _LIMB_BGR['right_hand'] if stance.moving_limb == 'right_hand' else _LIMB_NEUTRAL, arm_w)
+    line(RE, RH, _LIMB_BGR['right_hand'], arm_w + (2 if stance.moving_limb == 'right_hand' else 0))
+    # Left leg
+    line(LHip, LK, _LIMB_BGR['left_foot'] if stance.moving_limb == 'left_foot' else _LIMB_NEUTRAL, arm_w)
+    line(LK, LF, _LIMB_BGR['left_foot'], arm_w + (2 if stance.moving_limb == 'left_foot' else 0))
+    # Right leg
+    line(RHip, RK, _LIMB_BGR['right_foot'] if stance.moving_limb == 'right_foot' else _LIMB_NEUTRAL, arm_w)
+    line(RK, RF, _LIMB_BGR['right_foot'], arm_w + (2 if stance.moving_limb == 'right_foot' else 0))
+
+    # ---- Joints (shoulders, hips, elbows, knees) ----
+    for j in (LS, RS, LHip, RHip, LE, RE, LK, RK):
+        dot(j, joint_r, _JOINT_COLOUR, outline=_JOINT_OUTLINE)
+
+    # ---- Limb endpoints (hand/foot markers on the route hold) ----
+    for name, pt in (("left_hand", LH), ("right_hand", RH),
+                     ("left_foot", LF), ("right_foot", RF)):
         col = _LIMB_BGR[name]
-        cv2.circle(vis, (int(pt[0]), int(pt[1])), 14, col, -1)
-        cv2.circle(vis, (int(pt[0]), int(pt[1])), 14, (255, 255, 255), 2)
+        dot(pt, end_r, col, outline=(255, 255, 255))
         lbl = _LIMB_LABEL[name]
-        (tw, th), _ = cv2.getTextSize(lbl, cv2.FONT_HERSHEY_SIMPLEX, 0.45, 1)
-        cv2.putText(vis, lbl, (int(pt[0]) - tw // 2, int(pt[1]) + th // 2),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.45, (255, 255, 255), 1)
+        (tw, th), _ = cv2.getTextSize(lbl, cv2.FONT_HERSHEY_SIMPLEX, 0.55, 2)
+        cv2.putText(vis, lbl,
+                    (int(pt[0]) - tw // 2, int(pt[1]) + th // 2),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255, 255, 255), 2,
+                    lineType=cv2.LINE_AA)
 
-    # CoG marker
-    cv2.circle(vis, (int(cog[0]), int(cog[1])), 9, (0, 255, 0), -1)
-    cv2.circle(vis, (int(cog[0]), int(cog[1])), 9, (0, 0, 0), 2)
-    cv2.putText(vis, "CoG", (int(cog[0]) + 14, int(cog[1]) + 4),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.45, (0, 200, 0), 1)
+    # ---- Centre of gravity marker ----
+    dot(cog, max(joint_r + 2, 8), (0, 255, 0), outline=(0, 0, 0))
+    cv2.putText(vis, "CoG", (int(cog[0]) + joint_r + 6, int(cog[1]) + 4),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 200, 0), 2,
+                lineType=cv2.LINE_AA)
 
-    # Top-left status
-    pad, line_h = 8, 22
+    # ---- Status bar ----
+    pad, line_h = 10, 26
     box_h = pad + line_h * 2 + pad
-    cv2.rectangle(vis, (0, 0), (260, box_h), (0, 0, 0), -1)
-    if total_steps is not None:
-        head = f"Step {stance.step} / {total_steps}"
-    else:
-        head = f"Step {stance.step}"
+    cv2.rectangle(vis, (0, 0), (340, box_h), (0, 0, 0), -1)
+    head = (f"Step {stance.step} / {total_steps}"
+            if total_steps is not None else f"Step {stance.step}")
     cv2.putText(vis, head, (pad, pad + line_h - 4),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 0), 1)
+                cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2,
+                lineType=cv2.LINE_AA)
     sub = ("starting stance" if stance.moving_limb is None
-           else f"{stance.moving_limb.replace('_', ' ')} "
-                f"-> #{stance.target_hold_id}")
+           else f"{stance.moving_limb.replace('_', ' ')} -> #{stance.target_hold_id}")
     cv2.putText(vis, sub, (pad, pad + 2 * line_h - 4),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.4, (255, 255, 255), 1)
+                cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1,
+                lineType=cv2.LINE_AA)
     return vis
 
 
