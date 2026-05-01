@@ -782,12 +782,64 @@ if uploaded_file is not None:
                                 key=f"beta_stance_idx_{chosen_idx}",
                                 help="Drag to scrub through the climbing sequence.",
                             )
-                            stance_vis = render_stance(
-                                image, stances[stance_idx],
-                                all_route_holds=beta_holds,
-                                total_steps=stances[-1].step,
-                                body_height=consistent_body_h,
+
+                            # Render mode: geometric stick figure (default) or
+                            # retrieval from real-climber pose library.
+                            library_path = ROOT / "data/way_up/stance_library.npz"
+                            render_mode = st.radio(
+                                "Render mode",
+                                ["Geometric (anatomical model)",
+                                 "Retrieval (real climber pose)" if library_path.exists()
+                                 else "Retrieval (build library first)"],
+                                horizontal=True,
+                                key=f"beta_render_mode_{chosen_idx}",
                             )
+
+                            cur = stances[stance_idx]
+                            if render_mode.startswith("Retrieval") and library_path.exists():
+                                from stance_retrieval import (StanceRetriever,
+                                                                render_retrieved_pose)
+                                retriever = StanceRetriever(str(library_path))
+                                hits = retriever.query(
+                                    cur.left_hand, cur.right_hand,
+                                    cur.left_foot, cur.right_foot,
+                                    k=1,
+                                )
+                                if hits:
+                                    h0 = hits[0]
+                                    status = (f"Step {cur.step}/{stances[-1].step}  "
+                                              f"matched {h0.source.get('video','?')}#"
+                                              f"{h0.source.get('frame','?')}  "
+                                              f"d={h0.distance:.3f}")
+                                    stance_vis = render_retrieved_pose(
+                                        image, h0,
+                                        all_route_holds=beta_holds,
+                                        target_limbs={
+                                            "LH": cur.left_hand, "RH": cur.right_hand,
+                                            "LF": cur.left_foot, "RF": cur.right_foot,
+                                        },
+                                        status_text=status,
+                                    )
+                                else:
+                                    st.warning("library is empty — falling back to geometric")
+                                    stance_vis = render_stance(
+                                        image, cur, all_route_holds=beta_holds,
+                                        total_steps=stances[-1].step,
+                                        body_height=consistent_body_h,
+                                    )
+                            else:
+                                stance_vis = render_stance(
+                                    image, cur, all_route_holds=beta_holds,
+                                    total_steps=stances[-1].step,
+                                    body_height=consistent_body_h,
+                                )
+                                if not library_path.exists():
+                                    st.caption(
+                                        "Tip: build the retrieval library "
+                                        "(`scripts/build_pose_dataset.py`) to use "
+                                        "real climber poses instead of the "
+                                        "geometric model."
+                                    )
                             st.image(bgr_to_rgb(stance_vis), use_container_width=True)
 
                             ac1, ac2, ac3 = st.columns(3)
