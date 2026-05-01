@@ -23,6 +23,7 @@
   <nav class="mode-tabs" aria-label="RCRI browser modes">
     <button class="mode-tab is-active" type="button" data-mode-target="image">Image Analysis</button>
     <button class="mode-tab" type="button" data-mode-target="realtime">Realtime Camera</button>
+    <button class="mode-tab" type="button" data-mode-target="pose">Pose Snapshot</button>
   </nav>
 
   <section class="mode-page is-active" id="image-analysis" data-mode-page="image">
@@ -408,6 +409,224 @@
     </div>
   </section>
 
+  <section class="mode-page" id="pose-feedback" data-mode-page="pose">
+    <div class="pose-workspace">
+      <aside class="panel panel-form pose-controls">
+        <div class="panel-head panel-head-tight">
+          <div>
+            <h2>Pose Snapshot</h2>
+          </div>
+        </div>
+
+        {% if pose_error %}
+          <div class="alert alert-error">{{ pose_error }}</div>
+        {% endif %}
+
+        <form class="form-grid" method="post" action="{{ url_for('pose_analyze') }}#pose-feedback" enctype="multipart/form-data">
+          <label class="field field-file field-wide">
+            <span>Climber Image</span>
+            <input type="file" name="pose_image" accept=".jpg,.jpeg,.png,.bmp,.webp">
+          </label>
+
+          <label class="field field-wide">
+            <span>Pose Model</span>
+            {% if pose_models %}
+              <select name="pose_model">
+                {% for model in pose_models %}
+                  <option value="{{ model.rel_path }}" {% if pose_form.pose_model == model.rel_path %}selected{% endif %}>
+                    {{ model.title }} · {{ model.backend }}
+                  </option>
+                {% endfor %}
+              </select>
+            {% else %}
+              <input type="text" name="pose_model" value="{{ pose_form.pose_model }}">
+            {% endif %}
+          </label>
+
+          <label class="field field-wide">
+            <span>Hold Model For Matching</span>
+            <select name="hold_model_key">
+              {% for key, option in model_registry.items() %}
+                <option value="{{ key }}" {% if pose_form.hold_model_key == key %}selected{% endif %} {% if not option.is_loadable %}disabled{% endif %}>
+                  {{ option.title }}{% if not option.is_loadable %} (requires ultralytics){% endif %}
+                </option>
+              {% endfor %}
+            </select>
+          </label>
+
+          <label class="field">
+            <span>Pose Confidence</span>
+            <input type="number" step="0.01" min="0.01" max="0.90" name="pose_conf" value="{{ pose_form.pose_conf }}">
+          </label>
+
+          <label class="field">
+            <span>Keypoint Confidence</span>
+            <input type="number" step="0.01" min="0.01" max="0.90" name="keypoint_conf" value="{{ pose_form.keypoint_conf }}">
+          </label>
+
+          <label class="field">
+            <span>Hold Confidence</span>
+            <input type="number" step="0.01" min="0.01" max="0.90" name="hold_conf" value="{{ pose_form.hold_conf }}">
+          </label>
+
+          <label class="field">
+            <span>Match Distance</span>
+            <input type="number" step="5" min="10" max="400" name="match_distance_px" value="{{ pose_form.match_distance_px }}">
+          </label>
+
+          <label class="field field-wide">
+            <span>Camera Mode</span>
+            <select name="camera_mode">
+              <option value="auto" {% if pose_form.camera_mode == "auto" %}selected{% endif %}>Auto / Mac / USB</option>
+              <option value="usb" {% if pose_form.camera_mode == "usb" %}selected{% endif %}>USB / V4L2 Index</option>
+              <option value="csi" {% if pose_form.camera_mode == "csi" %}selected{% endif %}>Jetson CSI Camera</option>
+            </select>
+          </label>
+
+          <label class="field">
+            <span>Camera ID</span>
+            <input type="number" min="0" max="8" step="1" name="camera_id" value="{{ pose_form.camera_id }}">
+          </label>
+
+          <label class="field">
+            <span>Width</span>
+            <input type="number" min="320" max="1920" step="16" name="width" value="{{ pose_form.width }}">
+          </label>
+
+          <label class="field">
+            <span>Height</span>
+            <input type="number" min="240" max="1080" step="16" name="height" value="{{ pose_form.height }}">
+          </label>
+
+          <div class="pose-actions">
+            <button class="button-primary" type="submit" name="input_source" value="upload">Analyze Upload</button>
+            <button class="button-secondary" type="submit" name="input_source" value="camera">Capture Frame</button>
+          </div>
+
+          {% if not pose_models %}
+            <div class="compact-help">
+              <span>Place an exported pose ONNX model at <code>weights/pose/yolov8n_pose_416.onnx</code>.</span>
+            </div>
+          {% endif %}
+        </form>
+      </aside>
+
+      <main class="pose-stage">
+        {% if pose_result %}
+          <section class="panel pose-score-panel">
+            <div>
+              <p class="eyebrow">Posture Efficiency</p>
+              <h2>{{ pose_result.score }}/100</h2>
+              <p>{{ pose_result.confidence_note }}</p>
+            </div>
+            <div class="pose-score-ring" style="--score: {{ pose_result.score_pct }}%">
+              <span>{{ pose_result.score }}</span>
+            </div>
+          </section>
+
+          <section class="panel panel-gallery">
+            <div class="panel-head">
+              <div>
+                <h2>Skeleton Overlay</h2>
+                <p>{{ pose_result.source_label }} · {{ pose_result.hold_count }} hold boxes used for matching.</p>
+              </div>
+            </div>
+            {% if pose_result.hold_error %}
+              <div class="alert alert-error">Hold matching skipped: {{ pose_result.hold_error }}</div>
+            {% endif %}
+            <div class="gallery-grid pose-gallery">
+              <article class="image-card image-card-hero">
+                <h3>Pose + Hold Matching</h3>
+                <img src="{{ pose_result.overlay_image }}" alt="Pose skeleton overlay">
+              </article>
+              <article class="image-card">
+                <h3>Original Snapshot</h3>
+                <img src="{{ pose_result.original_image }}" alt="Pose source image">
+              </article>
+            </div>
+          </section>
+
+          <section class="split-grid">
+            <section class="panel panel-mix">
+              <div class="panel-head">
+                <div>
+                  <h2>Posture Metrics</h2>
+                </div>
+              </div>
+              <div class="metric-card-list">
+                {% for metric in pose_result.metrics %}
+                  <article class="pose-metric-card">
+                    <div class="feature-meta">
+                      <strong>{{ metric.label }}</strong>
+                      <span>{{ metric.score_label }}</span>
+                    </div>
+                    <div class="score-bar">
+                      <div class="score-bar-fill" style="width: {{ metric.score_pct }}%"></div>
+                    </div>
+                    <p>{{ metric.value }} · {{ metric.detail }}</p>
+                  </article>
+                {% endfor %}
+              </div>
+            </section>
+
+            <section class="panel panel-mix">
+              <div class="panel-head">
+                <div>
+                  <h2>Feedback</h2>
+                </div>
+              </div>
+              <div class="feedback-list">
+                {% for item in pose_result.feedback %}
+                  <p>{{ item }}</p>
+                {% endfor %}
+              </div>
+            </section>
+          </section>
+
+          <section class="panel">
+            <div class="panel-head">
+              <div>
+                <h2>Contact To Hold Matching</h2>
+              </div>
+            </div>
+            <div class="match-grid">
+              {% for match in pose_result.hold_matches %}
+                <article class="match-card">
+                  <span>{{ match.label }}</span>
+                  <strong>{{ match.hold_label }}</strong>
+                  <small>{{ match.status }} · {{ match.distance }}</small>
+                </article>
+              {% endfor %}
+            </div>
+          </section>
+        {% else %}
+          <section class="panel panel-empty">
+            <div class="panel-head">
+              <div>
+                <h2>Ready For Pose Feedback</h2>
+                <p>Upload a full-body climbing frame or capture one snapshot from the Jetson camera.</p>
+              </div>
+            </div>
+            <div class="empty-grid">
+              <div>
+                <h3>1. Snapshot</h3>
+                <p>Use one image, not realtime pose.</p>
+              </div>
+              <div>
+                <h3>2. Skeleton</h3>
+                <p>Estimate 17 body keypoints.</p>
+              </div>
+              <div>
+                <h3>3. Feedback</h3>
+                <p>Score posture and match hands/feet to holds.</p>
+              </div>
+            </div>
+          </section>
+        {% endif %}
+      </main>
+    </div>
+  </section>
+
   <script>
     (() => {
       const tabs = Array.from(document.querySelectorAll("[data-mode-target]"));
@@ -440,7 +659,12 @@
       const activate = (mode) => {
         tabs.forEach((tab) => tab.classList.toggle("is-active", tab.dataset.modeTarget === mode));
         pages.forEach((page) => page.classList.toggle("is-active", page.dataset.modePage === mode));
-        history.replaceState(null, "", mode === "realtime" ? "#realtime-inference" : "#image-analysis");
+        const hashes = {
+          image: "#image-analysis",
+          realtime: "#realtime-inference",
+          pose: "#pose-feedback",
+        };
+        history.replaceState(null, "", hashes[mode] || "#image-analysis");
       };
 
       tabs.forEach((tab) => {
@@ -461,7 +685,9 @@
       stop.addEventListener("click", stopStream);
       window.addEventListener("beforeunload", stopStream);
 
-      activate(window.location.hash === "#realtime-inference" ? "realtime" : "image");
+      const initialMode = "{{ active_mode|default('image') }}";
+      const hashMode = window.location.hash === "#realtime-inference" ? "realtime" : (window.location.hash === "#pose-feedback" ? "pose" : "");
+      activate(hashMode || initialMode || "image");
     })();
   </script>
 {% endblock %}

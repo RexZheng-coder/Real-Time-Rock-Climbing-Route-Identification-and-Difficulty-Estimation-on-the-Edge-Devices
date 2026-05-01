@@ -378,7 +378,20 @@ code {
   align-items: start;
 }
 
+.pose-workspace {
+  display: grid;
+  grid-template-columns: minmax(340px, 400px) minmax(0, 1fr);
+  gap: 20px;
+  margin-top: 20px;
+  align-items: start;
+}
+
 .realtime-controls {
+  position: sticky;
+  top: 18px;
+}
+
+.pose-controls {
   position: sticky;
   top: 18px;
 }
@@ -399,8 +412,18 @@ code {
   margin-top: 4px;
 }
 
+.pose-actions {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: 1fr 0.86fr;
+  gap: 12px;
+  margin-top: 4px;
+}
+
 .realtime-actions .button-primary,
-.realtime-actions .button-secondary {
+.realtime-actions .button-secondary,
+.pose-actions .button-primary,
+.pose-actions .button-secondary {
   grid-column: auto;
 }
 
@@ -426,6 +449,110 @@ code {
   background:
     radial-gradient(circle at 15% 0%, rgba(30, 127, 121, 0.16), transparent 34%),
     linear-gradient(180deg, rgba(255, 252, 247, 0.94), rgba(239, 232, 222, 0.9));
+}
+
+.pose-stage {
+  display: grid;
+  gap: 20px;
+}
+
+.pose-score-panel {
+  display: flex;
+  justify-content: space-between;
+  gap: 20px;
+  align-items: center;
+  background:
+    radial-gradient(circle at 85% 20%, rgba(204, 91, 35, 0.22), transparent 30%),
+    linear-gradient(135deg, rgba(18, 36, 43, 0.98), rgba(30, 64, 68, 0.94));
+  color: #f7fbfb;
+}
+
+.pose-score-panel h2 {
+  margin: 0;
+  font-size: clamp(2.6rem, 7vw, 5.6rem);
+  letter-spacing: -0.08em;
+}
+
+.pose-score-panel p {
+  color: rgba(238, 244, 247, 0.72);
+}
+
+.pose-score-ring {
+  width: 132px;
+  height: 132px;
+  flex: 0 0 132px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle closest-side, #162b31 68%, transparent 70% 100%),
+    conic-gradient(var(--accent) var(--score), rgba(255, 255, 255, 0.14) 0);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
+}
+
+.pose-score-ring span {
+  font-size: 2rem;
+  font-weight: 900;
+}
+
+.pose-gallery {
+  grid-template-columns: minmax(0, 1.4fr) minmax(260px, 0.8fr);
+}
+
+.metric-card-list {
+  display: grid;
+  gap: 12px;
+}
+
+.pose-metric-card {
+  padding: 14px;
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.72);
+  border: 1px solid rgba(24, 32, 38, 0.08);
+}
+
+.pose-metric-card p {
+  margin: 8px 0 0;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.feedback-list {
+  display: grid;
+  gap: 12px;
+}
+
+.feedback-list p {
+  margin: 0;
+  padding: 14px 16px;
+  border-radius: 18px;
+  background: linear-gradient(135deg, rgba(30, 127, 121, 0.12), rgba(204, 91, 35, 0.11));
+  border: 1px solid rgba(24, 32, 38, 0.08);
+  line-height: 1.55;
+}
+
+.match-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.match-card {
+  display: grid;
+  gap: 6px;
+  padding: 14px;
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.72);
+  border: 1px solid rgba(24, 32, 38, 0.08);
+}
+
+.match-card span,
+.match-card small {
+  color: var(--muted);
+}
+
+.match-card strong {
+  line-height: 1.2;
 }
 
 .live-frame-shell {
@@ -814,9 +941,11 @@ code {
 @media (max-width: 1280px) {
   .workspace,
   .realtime-workspace,
+  .pose-workspace,
   .split-grid,
   .route-grid,
-  .summary-grid {
+  .summary-grid,
+  .match-grid {
     grid-template-columns: 1fr;
   }
 
@@ -825,6 +954,10 @@ code {
   }
 
   .realtime-controls {
+    position: static;
+  }
+
+  .pose-controls {
     position: static;
   }
 

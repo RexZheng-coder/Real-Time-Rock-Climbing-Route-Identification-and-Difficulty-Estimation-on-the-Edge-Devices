@@ -27,12 +27,14 @@ RESULT_ROOT = RUNTIME_ROOT / "results"
 for directory in (UPLOAD_ROOT, RESULT_ROOT):
     directory.mkdir(parents=True, exist_ok=True)
 
+sys.path.insert(0, str(REPO_ROOT))
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 
 import jetson_inference_lite as jetson_lite  # noqa: E402
 from color_recognizer import ColorRecognizer  # noqa: E402
 from difficulty_estimator import DifficultyEstimator, GradeMapper, WALL_ANGLE_OPTIONS  # noqa: E402
 from jetson_inference_lite import MergedEngine, _ORT_AVAILABLE, _TRT_AVAILABLE, make_engine  # noqa: E402
+from pose_feedback.pipeline import analyze_pose_snapshot as run_pose_snapshot  # noqa: E402
 from route_aggregator import RouteAggregator  # noqa: E402
 from route_visualizer import RouteVisualizer  # noqa: E402
 
@@ -103,6 +105,7 @@ def create_app() -> Flask:
         default_key = choose_default_model_key(model_registry)
         form_data = default_form_data(default_key)
         realtime_form = extract_realtime_data(request.args, default_key)
+        pose_form = default_pose_data(default_key)
         analysis = None
         error = None
 
@@ -125,13 +128,49 @@ def create_app() -> Flask:
             "index.html",
             model_registry=model_registry,
             model_sections=model_sections,
+            pose_models=get_pose_model_catalog(),
             wall_angles=list(WALL_ANGLE_OPTIONS.keys()),
             default_model_key=default_key,
             form_data=form_data,
             analysis=analysis,
             error=error,
+            pose_form=pose_form,
+            pose_result=None,
+            pose_error=None,
+            active_mode="image",
             runtime_summary=build_runtime_summary(model_registry),
             realtime_form=realtime_form,
+        )
+
+    @app.route("/pose/analyze", methods=["POST"])
+    def pose_analyze():
+        model_registry, model_sections = get_model_catalog()
+        default_key = choose_default_model_key(model_registry)
+        pose_form = extract_pose_data(request, default_key)
+        pose_result = None
+        pose_error = None
+
+        try:
+            pose_result = analyze_pose_request(request, pose_form, model_registry)
+        except Exception as exc:
+            pose_error = str(exc)
+
+        return render_template(
+            "index.html",
+            model_registry=model_registry,
+            model_sections=model_sections,
+            pose_models=get_pose_model_catalog(),
+            wall_angles=list(WALL_ANGLE_OPTIONS.keys()),
+            default_model_key=default_key,
+            form_data=default_form_data(default_key),
+            analysis=None,
+            error=None,
+            pose_form=pose_form,
+            pose_result=pose_result,
+            pose_error=pose_error,
+            active_mode="pose",
+            runtime_summary=build_runtime_summary(model_registry),
+            realtime_form=default_realtime_data(default_key),
         )
 
     @app.route("/realtime/feed")
@@ -206,6 +245,42 @@ def extract_realtime_data(req_args, default_key: str) -> Dict[str, object]:
     return data
 
 
+def default_pose_data(default_key: str) -> Dict[str, object]:
+    pose_models = get_pose_model_catalog()
+    return {
+        "pose_model": pose_models[0]["rel_path"] if pose_models else "weights/pose/yolov8n_pose_416.onnx",
+        "hold_model_key": default_key,
+        "pose_conf": 0.25,
+        "keypoint_conf": 0.25,
+        "hold_conf": 0.20,
+        "match_distance_px": 90,
+        "camera_mode": "auto",
+        "camera_id": 0,
+        "width": 640,
+        "height": 480,
+    }
+
+
+def extract_pose_data(req, default_key: str) -> Dict[str, object]:
+    data = default_pose_data(default_key)
+    data["pose_model"] = req.form.get("pose_model", data["pose_model"])
+    data["hold_model_key"] = req.form.get("hold_model_key", default_key)
+    data["pose_conf"] = clamp_float(req.form.get("pose_conf"), 0.25, 0.01, 0.90)
+    data["keypoint_conf"] = clamp_float(req.form.get("keypoint_conf"), 0.25, 0.01, 0.90)
+    data["hold_conf"] = clamp_float(req.form.get("hold_conf"), 0.20, 0.01, 0.90)
+    data["match_distance_px"] = int(clamp_float(req.form.get("match_distance_px"), 90, 10, 400))
+    data["camera_mode"] = req.form.get("camera_mode", "auto")
+    if data["camera_mode"] not in {"auto", "usb", "csi"}:
+        data["camera_mode"] = "auto"
+    data["camera_id"] = int(clamp_float(req.form.get("camera_id"), 0, 0, 8))
+    data["width"] = int(clamp_float(req.form.get("width"), 640, 320, 1920))
+    data["height"] = int(clamp_float(req.form.get("height"), 480, 240, 1080))
+    data["input_source"] = req.form.get("input_source", "upload")
+    if data["input_source"] not in {"upload", "camera"}:
+        data["input_source"] = "upload"
+    return data
+
+
 def clamp_float(raw_value, default: float, minimum: float, maximum: float) -> float:
     try:
         value = float(raw_value)
@@ -259,6 +334,27 @@ def get_model_catalog() -> Tuple[Dict[str, Dict[str, object]], List[Dict[str, ob
     registry = {spec["key"]: spec for spec in all_specs}
     sections = build_model_sections(all_specs)
     return registry, sections
+
+
+def get_pose_model_catalog() -> List[Dict[str, object]]:
+    """Discover deployable pose models without mixing them into hold catalog."""
+    pose_root = REPO_ROOT / "weights" / "pose"
+    if not pose_root.exists():
+        return []
+    models = []
+    for path in sorted(pose_root.glob("*.onnx")):
+        rel_path = path.relative_to(REPO_ROOT).as_posix()
+        stem = path.stem.lower()
+        models.append(
+            {
+                "rel_path": rel_path,
+                "title": path.stem.replace("_", " ").title(),
+                "backend": "ONNX",
+                "is_loadable": _ORT_AVAILABLE,
+                "resolution": detect_resolution(stem, {}),
+            }
+        )
+    return models
 
 
 def iter_model_paths() -> Iterable[str]:
@@ -657,6 +753,130 @@ def analyze_upload(upload, form_data: Dict[str, object], model_registry: Dict[st
         "color_counts": build_color_counts(colored_detections),
         "note": build_analysis_note(model_info, len(route_cards)),
     }
+
+
+def analyze_pose_request(req, pose_form: Dict[str, object], model_registry: Dict[str, Dict[str, object]]) -> Dict[str, object]:
+    pose_model_path = REPO_ROOT / str(pose_form["pose_model"])
+    if not pose_model_path.exists():
+        raise FileNotFoundError(
+            "Pose model is missing. Export YOLOv8n-pose ONNX to weights/pose/yolov8n_pose_416.onnx first."
+        )
+
+    image, source_label = load_pose_input_image(req, pose_form)
+    hold_detections = []
+    hold_model_info = None
+    hold_error = None
+
+    hold_key = pose_form.get("hold_model_key")
+    if hold_key:
+        try:
+            if hold_key not in model_registry:
+                raise ValueError("Selected hold model is not available.")
+            hold_model_info = model_registry[hold_key]
+            if not hold_model_info.get("is_loadable", True):
+                raise ValueError("Selected hold model is not loadable in this environment.")
+            hold_engine = load_model_instance(hold_key)
+            set_engine_conf(hold_engine, float(pose_form["hold_conf"]))
+            sync_engine_class_names(hold_engine)
+            hold_detections = hold_engine.detect(image)
+        except Exception as exc:
+            hold_error = str(exc)
+            hold_detections = []
+
+    result = run_pose_snapshot(
+        image,
+        str(pose_model_path),
+        pose_conf=float(pose_form["pose_conf"]),
+        keypoint_conf=float(pose_form["keypoint_conf"]),
+        hold_detections=hold_detections,
+        match_distance_px=int(pose_form["match_distance_px"]),
+    )
+
+    metrics = []
+    for metric in result["metrics"]:
+        score = metric.get("score")
+        metrics.append(
+            {
+                **metric,
+                "score_label": "N/A" if score is None else "{}/100".format(score),
+                "score_pct": 0 if score is None else max(4, min(100, int(score))),
+            }
+        )
+
+    return {
+        "source_label": source_label,
+        "pose_model": pose_form["pose_model"],
+        "pose_found": result["pose_found"],
+        "score": result["posture_efficiency_score"],
+        "score_pct": max(4, min(100, int(result["posture_efficiency_score"]))),
+        "metrics": metrics,
+        "feedback": result["feedback"],
+        "hold_matches": build_hold_match_rows(result["hold_matches"]),
+        "hold_count": len(hold_detections),
+        "hold_model": hold_model_info,
+        "hold_error": hold_error,
+        "confidence_note": result["confidence_note"],
+        "overlay_image": image_to_data_uri(result["overlay"]),
+        "original_image": image_to_data_uri(image),
+    }
+
+
+def load_pose_input_image(req, pose_form: Dict[str, object]) -> Tuple[np.ndarray, str]:
+    if pose_form.get("input_source") == "camera":
+        cap, camera_label = open_camera(pose_form)
+        if not cap or not cap.isOpened():
+            raise RuntimeError("Could not open camera: {}".format(camera_label))
+        try:
+            frame = None
+            for _ in range(5):
+                ok, candidate = cap.read()
+                if ok and candidate is not None:
+                    frame = candidate
+            if frame is None:
+                raise RuntimeError("Could not capture a frame from: {}".format(camera_label))
+            return frame, camera_label
+        finally:
+            cap.release()
+
+    upload = req.files.get("pose_image")
+    if upload is None or not upload.filename:
+        raise ValueError("Choose an image or use Capture From Camera.")
+    if Path(upload.filename).suffix.lower() not in ALLOWED_EXTENSIONS:
+        raise ValueError("Unsupported file type. Use jpg, jpeg, png, bmp, or webp.")
+    image_bytes = upload.read()
+    np_buffer = np.frombuffer(image_bytes, dtype=np.uint8)
+    image = cv2.imdecode(np_buffer, cv2.IMREAD_COLOR)
+    if image is None:
+        raise ValueError("Could not decode the uploaded pose image.")
+    return image, secure_filename(upload.filename) or "pose_upload.jpg"
+
+
+def build_hold_match_rows(matches: Dict[str, Dict[str, object]]) -> List[Dict[str, object]]:
+    rows = []
+    for key in ("left_wrist", "right_wrist", "left_ankle", "right_ankle"):
+        match = matches.get(key, {})
+        hold = match.get("hold") or {}
+        status = match.get("status", "missing")
+        if hold:
+            hold_label = "{} {:.0%}".format(hold.get("class_name", "Hold"), hold.get("confidence", 0.0))
+            distance = "{} px".format(match.get("edge_distance_px", match.get("distance_px", 0)))
+            bbox = hold.get("bbox", [])
+        else:
+            hold_label = "No nearby hold"
+            distance = "N/A"
+            bbox = []
+        rows.append(
+            {
+                "key": key,
+                "label": match.get("label", key.replace("_", " ").title()),
+                "status": status.title(),
+                "hold_label": hold_label,
+                "distance": distance,
+                "bbox": bbox,
+                "color": hold.get("color", "unknown"),
+            }
+        )
+    return rows
 
 
 def build_summary_cards(

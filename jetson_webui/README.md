@@ -67,3 +67,27 @@ sudo docker run --rm -it --name rcri-jetson --runtime nvidia --network host --pr
 - On Jetson Nano / JetPack 4, prefer `weights/jetson/*.onnx` or TensorRT `.engine` files because modern `ultralytics` does not target Python 3.6
 - The UI prefers full route models or merged Hold+Volume + 5-class stacks for route and difficulty analysis
 - `hold_n_320.*` still works, but route difficulty will be less informative because hold type labels are unavailable
+
+## Pose Snapshot
+
+The browser UI also includes a `Pose Snapshot` tab for pose-assisted climbing
+feedback. It is snapshot-based by design: upload one image or capture one camera
+frame, then run pose estimation and optional wrist/ankle-to-hold matching.
+
+The MVP backend expects a YOLOv8 pose ONNX export at:
+
+```text
+weights/pose/yolov8n_pose_416.onnx
+```
+
+Export it outside the Jetson Python 3.6 image:
+
+```bash
+python3 -m pip install ultralytics onnx
+yolo export model=yolov8n-pose.pt format=onnx imgsz=416 opset=12 simplify=False
+mkdir -p weights/pose
+mv yolov8n-pose.onnx weights/pose/yolov8n_pose_416.onnx
+```
+
+No Docker rebuild is needed after adding only this model file because the
+project directory is mounted into the container at runtime.

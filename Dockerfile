@@ -64,6 +64,7 @@ COPY utils/ /workspace/utils/
 COPY weights/ /workspace/weights/
 COPY notebooks/ /workspace/notebooks/
 COPY jetson_webui/ /workspace/jetson_webui/
+COPY pose_feedback/ /workspace/pose_feedback/
 
 # Create outputs directory and a generic ONNX alias used by Jetson helper scripts.
 RUN mkdir -p /workspace/outputs && \
