@@ -303,3 +303,226 @@ def beta_summary_text(steps: Sequence[BetaStep]) -> str:
     lines = [f"Move {s.order}: {s.limb.replace('_', ' ')} -> hold #{s.hold_id} ({s.class_name})"
              for s in steps]
     return "\n".join(lines)
+
+
+# ----- Stance representation (4 limbs + CoG) -----------------------------
+
+@dataclass
+class Stance:
+    """A snapshot of all 4 contact points and the centre of gravity."""
+    step: int                              # 0 = starting stance, 1..N = after Nth move
+    left_hand: Tuple[float, float]
+    right_hand: Tuple[float, float]
+    left_foot: Tuple[float, float]
+    right_foot: Tuple[float, float]
+    moving_limb: Optional[str] = None      # which limb just moved into this stance
+    target_hold_id: Optional[int] = None
+    target_class: Optional[str] = None
+
+    @property
+    def cog(self) -> Tuple[float, float]:
+        """Weighted centroid: feet bear more weight than hands (climbing uses
+        legs to push, arms to balance). Weights are 1.0 hands, 1.5 feet."""
+        wh, wf = 1.0, 1.5
+        denom = 2 * wh + 2 * wf
+        cx = (self.left_hand[0] + self.right_hand[0]) * wh
+        cx += (self.left_foot[0] + self.right_foot[0]) * wf
+        cy = (self.left_hand[1] + self.right_hand[1]) * wh
+        cy += (self.left_foot[1] + self.right_foot[1]) * wf
+        return (cx / denom, cy / denom)
+
+
+def path_to_stances(steps: Sequence[BetaStep],
+                    image_shape: Tuple[int, int]) -> List[Stance]:
+    """Convert hand-only path into 4-limb stance sequence.
+
+    Climbing diagonal cycle: hands placed first, then RF, LH, LF, RH, ...
+    The two starting hands occupy steps[0] and steps[1]; from steps[2]
+    onward each path hold is the target of the next limb in the cycle.
+    Feet that have not yet received a target stay at the starting foot
+    position.
+    """
+    if len(steps) < 2:
+        return []
+    h_img = image_shape[0]
+    s0, s1 = steps[0], steps[1]
+
+    # Starting feet: below the lower hand, near image bottom but pulled up
+    # toward the body so the figure looks natural.
+    route_top = min(s.cy for s in steps)
+    route_bottom = max(s.cy for s in steps)
+    route_height = max(route_bottom - route_top, 50.0)
+    foot_y = min(h_img * 0.95, route_bottom + route_height * 0.4)
+    LH = (s0.cx, s0.cy)
+    RH = (s1.cx, s1.cy)
+    LF = (s0.cx - 25, foot_y)
+    RF = (s1.cx + 25, foot_y)
+
+    stances: List[Stance] = [Stance(0, LH, RH, LF, RF)]
+
+    # Diagonal cycle: after both hands placed, advance feet first then alternate.
+    cycle = ["right_foot", "left_hand", "left_foot", "right_hand"]
+    for i in range(2, len(steps)):
+        prev = stances[-1]
+        s = steps[i]
+        limb = cycle[(i - 2) % 4]
+        new_pos = (s.cx, s.cy)
+        kw = dict(
+            step=i - 1,
+            left_hand=prev.left_hand, right_hand=prev.right_hand,
+            left_foot=prev.left_foot, right_foot=prev.right_foot,
+            moving_limb=limb, target_hold_id=s.hold_id, target_class=s.class_name,
+        )
+        kw[limb] = new_pos
+        stances.append(Stance(**kw))
+    return stances
+
+
+def _lerp(a: Tuple[float, float], b: Tuple[float, float],
+          t: float) -> Tuple[float, float]:
+    return (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t)
+
+
+def _ease_out_quad(t: float) -> float:
+    return 1 - (1 - t) ** 2
+
+
+_LIMB_BGR = {
+    "left_hand": (255, 80, 0),     # bright blue
+    "right_hand": (0, 80, 255),    # bright orange
+    "left_foot": (0, 200, 200),    # cyan
+    "right_foot": (200, 200, 0),   # yellow-cyan
+}
+_LIMB_LABEL = {
+    "left_hand": "LH", "right_hand": "RH",
+    "left_foot": "LF", "right_foot": "RF",
+}
+
+
+def render_stance(image: np.ndarray, stance: Stance,
+                  all_route_holds: Optional[Sequence[HoldNode]] = None,
+                  total_steps: Optional[int] = None) -> np.ndarray:
+    """Draw the stick figure for one stance over the wall image."""
+    vis = image.copy()
+    if all_route_holds:
+        for h in all_route_holds:
+            cv2.rectangle(vis, (h.bbox[0], h.bbox[1]),
+                          (h.bbox[2], h.bbox[3]), (220, 220, 220), 1)
+
+    cog = stance.cog
+    limbs = {
+        "left_hand": stance.left_hand,
+        "right_hand": stance.right_hand,
+        "left_foot": stance.left_foot,
+        "right_foot": stance.right_foot,
+    }
+
+    # Limb segments from CoG. Highlight the moving limb thicker.
+    for name, pt in limbs.items():
+        col = _LIMB_BGR[name]
+        thick = 5 if stance.moving_limb == name else 3
+        cv2.line(vis, (int(cog[0]), int(cog[1])),
+                 (int(pt[0]), int(pt[1])), col, thick)
+
+    # Limb endpoints
+    for name, pt in limbs.items():
+        col = _LIMB_BGR[name]
+        cv2.circle(vis, (int(pt[0]), int(pt[1])), 14, col, -1)
+        cv2.circle(vis, (int(pt[0]), int(pt[1])), 14, (255, 255, 255), 2)
+        lbl = _LIMB_LABEL[name]
+        (tw, th), _ = cv2.getTextSize(lbl, cv2.FONT_HERSHEY_SIMPLEX, 0.45, 1)
+        cv2.putText(vis, lbl, (int(pt[0]) - tw // 2, int(pt[1]) + th // 2),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.45, (255, 255, 255), 1)
+
+    # CoG marker
+    cv2.circle(vis, (int(cog[0]), int(cog[1])), 9, (0, 255, 0), -1)
+    cv2.circle(vis, (int(cog[0]), int(cog[1])), 9, (0, 0, 0), 2)
+    cv2.putText(vis, "CoG", (int(cog[0]) + 14, int(cog[1]) + 4),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.45, (0, 200, 0), 1)
+
+    # Top-left status
+    pad, line_h = 8, 22
+    box_h = pad + line_h * 2 + pad
+    cv2.rectangle(vis, (0, 0), (260, box_h), (0, 0, 0), -1)
+    if total_steps is not None:
+        head = f"Step {stance.step} / {total_steps}"
+    else:
+        head = f"Step {stance.step}"
+    cv2.putText(vis, head, (pad, pad + line_h - 4),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 0), 1)
+    sub = ("starting stance" if stance.moving_limb is None
+           else f"{stance.moving_limb.replace('_', ' ')} "
+                f"-> #{stance.target_hold_id}")
+    cv2.putText(vis, sub, (pad, pad + 2 * line_h - 4),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.4, (255, 255, 255), 1)
+    return vis
+
+
+def make_beta_animation(image: np.ndarray, stances: Sequence[Stance],
+                        output_path,
+                        fps: int = 20,
+                        frames_per_step: int = 20,
+                        hold_first_seconds: float = 1.0,
+                        hold_last_seconds: float = 1.5,
+                        all_route_holds: Optional[Sequence[HoldNode]] = None
+                        ) -> int:
+    """Write an mp4 of the climber moving from stance to stance.
+
+    Only the moving limb interpolates between stances; the other 3 stay put,
+    matching how a climber actually advances (one limb at a time).
+    """
+    h, w = image.shape[:2]
+    writer = cv2.VideoWriter(str(output_path),
+                             cv2.VideoWriter_fourcc(*'mp4v'),
+                             fps, (w, h))
+    n_frames = 0
+    if not stances:
+        writer.release()
+        return 0
+
+    total_steps = stances[-1].step
+
+    # Hold first stance
+    first = render_stance(image, stances[0],
+                          all_route_holds=all_route_holds,
+                          total_steps=total_steps)
+    for _ in range(int(round(hold_first_seconds * fps))):
+        writer.write(first)
+        n_frames += 1
+
+    # Interpolate between stances
+    for i in range(1, len(stances)):
+        prev = stances[i - 1]
+        curr = stances[i]
+        for f in range(frames_per_step):
+            t = _ease_out_quad((f + 1) / frames_per_step)
+            interp = Stance(
+                step=curr.step,
+                left_hand=_lerp(prev.left_hand, curr.left_hand, t)
+                          if curr.moving_limb == 'left_hand' else curr.left_hand,
+                right_hand=_lerp(prev.right_hand, curr.right_hand, t)
+                           if curr.moving_limb == 'right_hand' else curr.right_hand,
+                left_foot=_lerp(prev.left_foot, curr.left_foot, t)
+                          if curr.moving_limb == 'left_foot' else curr.left_foot,
+                right_foot=_lerp(prev.right_foot, curr.right_foot, t)
+                           if curr.moving_limb == 'right_foot' else curr.right_foot,
+                moving_limb=curr.moving_limb,
+                target_hold_id=curr.target_hold_id,
+                target_class=curr.target_class,
+            )
+            frame = render_stance(image, interp,
+                                  all_route_holds=all_route_holds,
+                                  total_steps=total_steps)
+            writer.write(frame)
+            n_frames += 1
+
+    # Hold final stance
+    last = render_stance(image, stances[-1],
+                         all_route_holds=all_route_holds,
+                         total_steps=total_steps)
+    for _ in range(int(round(hold_last_seconds * fps))):
+        writer.write(last)
+        n_frames += 1
+
+    writer.release()
+    return n_frames

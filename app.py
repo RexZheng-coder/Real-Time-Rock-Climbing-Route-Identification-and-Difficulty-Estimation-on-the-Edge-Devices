@@ -677,7 +677,10 @@ if uploaded_file is not None:
 
         # --- Tab 5: Beta Recommendation ---
         with tab5:
-            from beta_recommender import recommend_beta, draw_beta, beta_summary_text
+            from beta_recommender import (
+                recommend_beta, draw_beta, beta_summary_text,
+                path_to_stances, render_stance, make_beta_animation,
+            )
             st.subheader("Recommended Climbing Sequence")
             st.caption(
                 "A* search over the route's holds with reach budget keyed off "
@@ -758,6 +761,57 @@ if uploaded_file is not None:
 
                         with st.expander("Move-by-move", expanded=False):
                             st.text(beta_summary_text(steps))
+
+                        # ----- 4-limb stance + animation -----
+                        st.markdown("### Stance per Step (4 limbs + CoG)")
+                        stances = path_to_stances(steps, image.shape)
+                        if not stances:
+                            st.info("Need at least 2 path holds to build a stance.")
+                        else:
+                            stance_idx = st.slider(
+                                "Step", 0, len(stances) - 1, 0,
+                                key=f"beta_stance_idx_{chosen_idx}",
+                                help="Drag to scrub through the climbing sequence.",
+                            )
+                            stance_vis = render_stance(
+                                image, stances[stance_idx],
+                                all_route_holds=beta_holds,
+                                total_steps=stances[-1].step,
+                            )
+                            st.image(bgr_to_rgb(stance_vis), use_container_width=True)
+
+                            ac1, ac2, ac3 = st.columns(3)
+                            anim_fps = ac1.slider(
+                                "Animation fps", 10, 30, 20, 5, key="beta_anim_fps")
+                            anim_step_ms = ac2.slider(
+                                "Time per move (ms)", 300, 2000, 1000, 100,
+                                key="beta_anim_step_ms")
+                            gen_anim = ac3.button(
+                                "Generate animation", type="primary",
+                                key="beta_gen_anim",
+                                use_container_width=True,
+                            )
+
+                            if gen_anim:
+                                frames_per_step = max(2, int(anim_fps * anim_step_ms / 1000))
+                                anim_path = ROOT / "outputs" / f"beta_{chosen_route.color}_{int(time.time())}.mp4"
+                                anim_path.parent.mkdir(parents=True, exist_ok=True)
+                                with st.spinner(f"Rendering {len(stances)} stances..."):
+                                    n = make_beta_animation(
+                                        image, stances, anim_path,
+                                        fps=anim_fps,
+                                        frames_per_step=frames_per_step,
+                                        all_route_holds=beta_holds,
+                                    )
+                                st.success(f"Wrote {n} frames -> `{anim_path.name}`")
+                                st.video(str(anim_path))
+                                st.download_button(
+                                    "Download beta animation",
+                                    anim_path.read_bytes(),
+                                    file_name=anim_path.name,
+                                    mime="video/mp4",
+                                    use_container_width=True,
+                                )
 
 else:
     st.info("Upload an image to start detection")
