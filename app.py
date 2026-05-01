@@ -460,11 +460,12 @@ if uploaded_file is not None:
         # ==================================================
         st.markdown("---")
 
-        tab1, tab2, tab3, tab4 = st.tabs([
+        tab1, tab2, tab3, tab4, tab5 = st.tabs([
             "Hold Detection",
             "Classification",
             "Color & Routes",
             "Difficulty",
+            "Beta",
         ])
 
         # --- Tab 1: Hold Detection ---
@@ -673,6 +674,90 @@ if uploaded_file is not None:
                 json.dumps(export_data, indent=2, ensure_ascii=False).encode('utf-8'),
                 "rcri_analysis.json", "application/json", use_container_width=True
             )
+
+        # --- Tab 5: Beta Recommendation ---
+        with tab5:
+            from beta_recommender import recommend_beta, draw_beta, beta_summary_text
+            st.subheader("Recommended Climbing Sequence")
+            st.caption(
+                "A* search over the route's holds with reach budget keyed off "
+                "median hold size. Hands alternate L/R; Volumes are tagged as "
+                "foot-friendly. Single image is enough — no video needed."
+            )
+
+            beta_src_routes = edited_routes_dict if edited_routes_dict else routes_dict
+            if not beta_src_routes:
+                st.info("No routes detected. Try lowering colour confidence or "
+                        "uploading a clearer image.")
+            else:
+                route_labels = []
+                route_keys = []
+                for key, rt in beta_src_routes.items():
+                    if rt.holds and len(rt.holds) >= 2:
+                        route_labels.append(f"Route {len(route_labels)+1}: {rt.color} ({rt.num_holds} holds)")
+                        route_keys.append(key)
+
+                if not route_labels:
+                    st.info("No route has enough holds (min 2) to recommend a beta.")
+                else:
+                    chosen_idx = st.selectbox("Pick a route", range(len(route_labels)),
+                                              format_func=lambda i: route_labels[i],
+                                              key="beta_route_pick")
+                    bc1, bc2 = st.columns(2)
+                    reach_units = bc1.slider(
+                        "Reach budget (× median hold size)", 3.0, 12.0, 6.0, 0.5,
+                        key="beta_reach",
+                        help="Larger = climber can span bigger gaps.",
+                    )
+                    sideways_pen = bc2.slider(
+                        "Sideways penalty", 0.0, 2.0, 0.5, 0.1,
+                        key="beta_side_pen",
+                        help="Higher = path prefers going straight up.",
+                    )
+
+                    chosen_route = beta_src_routes[route_keys[chosen_idx]]
+                    # Each hold object has .to_dict()
+                    route_dets = [
+                        h.to_dict() if hasattr(h, "to_dict") else dict(h)
+                        for h in chosen_route.holds
+                    ]
+                    steps, beta_holds = recommend_beta(
+                        route_dets, reach_units=reach_units,
+                        sideways_penalty=sideways_pen,
+                    )
+
+                    if not steps:
+                        st.warning(
+                            "Couldn't connect a path. Increase the reach budget — "
+                            "the holds on this route are likely further apart "
+                            "than the current budget allows."
+                        )
+                    else:
+                        beta_vis = draw_beta(image, steps, all_route_holds=beta_holds)
+                        st.image(bgr_to_rgb(beta_vis), use_container_width=True)
+                        st.download_button(
+                            "Download annotated beta",
+                            image_to_png_bytes(beta_vis),
+                            file_name=f"rcri_beta_{chosen_route.color}.png",
+                            mime="image/png",
+                            use_container_width=True,
+                        )
+
+                        bm1, bm2, bm3 = st.columns(3)
+                        bm1.metric("Moves", len(steps))
+                        # crude path length
+                        plen = sum(
+                            ((steps[i+1].cx - steps[i].cx) ** 2 +
+                             (steps[i+1].cy - steps[i].cy) ** 2) ** 0.5
+                            for i in range(len(steps) - 1)
+                        )
+                        bm2.metric("Path length (px)", f"{plen:.0f}")
+                        # vertical gain
+                        gain = steps[0].cy - steps[-1].cy
+                        bm3.metric("Vertical gain (px)", f"{gain:.0f}")
+
+                        with st.expander("Move-by-move", expanded=False):
+                            st.text(beta_summary_text(steps))
 
 else:
     st.info("Upload an image to start detection")
