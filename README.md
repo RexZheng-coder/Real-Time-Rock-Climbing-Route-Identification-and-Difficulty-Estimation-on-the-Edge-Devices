@@ -42,6 +42,7 @@ e6792-2026Spring-FinalProject-RCRI-hz3078-yj2923/
 ├── README.md                        # this file
 ├── requirements.txt                 # Python dependencies
 ├── report/
+│   └── rcri_final_report.pdf       # Final report for this project
 │   └── figures/                    # figures used by the report (report itself on Courseworks)
 ├── docs/                            # design docs, business plan, dataset analysis
 ├── notebooks/
@@ -162,24 +163,11 @@ yolo export model=weights/hold_s_416.pt format=onnx imgsz=416 opset=12 simplify=
 # Then on the Jetson:
 /usr/src/tensorrt/bin/trtexec --onnx=hold_s_416.onnx --fp16 --saveEngine=hold_s_416.engine
 ```
-
----
-
-## Branches
-
-| Branch | Purpose |
-|---|---|
-| `main` | Final submission code. **Grade from here.** |
-| `feature/beta-pipeline` | A\* climbing-sequence recommender (Sec. V.E of the report) |
-| `feature/pose-estimation` | YOLOv8 pose work for the future beta-vs-hold matching extension |
-| `rex-gesture` | Haohui's gesture-based UI experiments |
-| `rex-v1` | Earliest two-stage prototype (kept for reference) |
-
 ---
 
 ## References
 
-- Final report (PDF + LaTeX) — submitted to Courseworks
+- Final report (PDF) — `report/rcri_final_report.pdf`
 - Final slide deck — [Google Slides](https://docs.google.com/presentation/d/1Ae_dAR2c1O4BLgVYorfgZia2ZfCD8xdA/edit?usp=sharing&ouid=112903415367030104619&rtpof=true&sd=true) (requires a Columbia LionMail account)
 - YOLOv8 — Ultralytics, 2023, <https://github.com/ultralytics/ultralytics>
 - ClimbingCrux (closest prior work) — <https://github.com/MysticDoll/climbingcrux_model>
