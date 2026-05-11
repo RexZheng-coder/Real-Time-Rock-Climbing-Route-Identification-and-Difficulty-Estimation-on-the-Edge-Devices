@@ -27,7 +27,7 @@ Three YOLOv8 detectors (hold / 5–6-class type / volume) run in parallel per fr
 | File | Location |
 |---|---|
 | Final report (PDF + LaTeX source) | submitted to Courseworks |
-| Slide deck (final presentation) | submitted to Courseworks |
+| Slide deck (final presentation) | [Google Slides](https://docs.google.com/presentation/d/1Ae_dAR2c1O4BLgVYorfgZia2ZfCD8xdA/edit?usp=sharing&ouid=112903415367030104619&rtpof=true&sd=true) — requires a Columbia LionMail account |
 | Demo video (31 s) | submitted to Courseworks |
 | Trained weights (`.pt`, `.onnx`, TensorRT `.engine`) | `weights/` |
 
@@ -180,7 +180,7 @@ yolo export model=weights/hold_s_416.pt format=onnx imgsz=416 opset=12 simplify=
 ## References
 
 - Final report (PDF + LaTeX) — submitted to Courseworks
-- Final slide deck — submitted to Courseworks
+- Final slide deck — [Google Slides](https://docs.google.com/presentation/d/1Ae_dAR2c1O4BLgVYorfgZia2ZfCD8xdA/edit?usp=sharing&ouid=112903415367030104619&rtpof=true&sd=true) (requires a Columbia LionMail account)
 - YOLOv8 — Ultralytics, 2023, <https://github.com/ultralytics/ultralytics>
 - ClimbingCrux (closest prior work) — <https://github.com/MysticDoll/climbingcrux_model>
 - "AI-Driven Route Mapping for Indoor Climbing" — IEEE Xplore 11404880
